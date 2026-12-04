@@ -161,6 +161,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
 name = "embed-resource"
 version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -986,9 +992,10 @@ dependencies = [
 
 [[package]]
 name = "suki-clash-service"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
+ "dunce",
  "embed-resource",
  "flexi_logger",
  "http",

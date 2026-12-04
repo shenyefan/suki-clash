@@ -1,7 +1,7 @@
 //! Proxy commands are serialized with lifecycle/configuration changes and verified by readback.
 use super::{Phase, monitor::Target, service::Actor};
 use crate::{
-    proxies::runtime::{Action, Selections},
+    proxies::runtime::{Action, Selection, Selections},
     session::ProxyMode,
 };
 pub(super) struct SelectionRecovery {
@@ -263,6 +263,7 @@ impl Actor {
                     return Err("内核配置已变更，请重试节点选择".into());
                 }
                 let before = client.proxies(&[]).await?;
+                self.snapshot.proxy_selection = Selection::observed(&before, &group);
                 let previous_node = before.selected(&group).map(str::to_owned);
                 if !before.selectable(&group, &node) {
                     return Err("代理组不支持此节点选择".into());
@@ -272,9 +273,11 @@ impl Actor {
                 }
                 client.select_proxy(&group, Some(&node)).await?;
                 let actual = client.proxies(&[]).await?;
+                self.snapshot.proxy_selection = Selection::observed(&actual, &group);
                 if !actual.confirms_selection(&group, &node) {
                     return Err("内核未确认节点切换".into());
                 }
+                self.snapshot.operation_committed = true;
                 if remember {
                     let mut selections = Selections::load(&self.paths)
                         .map_err(|error| format!("节点已切换；{error}"))?;
@@ -306,6 +309,7 @@ impl Actor {
                     return Err("内核配置已变更，请重试".into());
                 }
                 let proxies = client.proxies(&[]).await?;
+                self.snapshot.proxy_selection = Selection::observed(&proxies, &group);
                 let previous_node = proxies.selected(&group).map(str::to_owned);
                 let proxy = proxies.entries.get(&group).ok_or("代理组不存在")?;
                 if !matches!(proxy.kind.as_str(), "URLTest" | "Fallback") {
@@ -316,6 +320,7 @@ impl Actor {
                 }
                 client.select_proxy(&group, None).await?;
                 let actual = client.proxies(&[]).await?;
+                self.snapshot.proxy_selection = Selection::observed(&actual, &group);
                 if actual
                     .entries
                     .get(&group)
@@ -324,6 +329,7 @@ impl Actor {
                 {
                     return Err("内核未清除固定节点".into());
                 }
+                self.snapshot.operation_committed = true;
                 if remember {
                     let mut saved = Selections::load(&self.paths)
                         .map_err(|error| format!("自动选择已恢复；{error}"))?;
@@ -391,6 +397,7 @@ impl Actor {
             ));
         }
         self.snapshot.preferences = Some(desired);
+        self.snapshot.proxy_selection = Some(Selection::Mode(mode));
         self.snapshot.operation_committed = true;
         self.publish(Phase::Ready, None);
         self.cleanup_all_after_commit("出站模式已切换").await?;

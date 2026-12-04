@@ -2302,7 +2302,7 @@ async fn remote_import_downloads_metadata_and_failed_update_keeps_previous_sourc
 }
 
 #[tokio::test]
-async fn default_subscription_agent_identifies_clash_verge_before_suki() {
+async fn default_subscription_agent_identifies_suki_before_clash_verge() {
     use crate::profiles::model::{Document, DocumentKind};
     let (_root, paths) = fixture(None);
     let mut owner = actor(paths);
@@ -2328,8 +2328,8 @@ async fn default_subscription_agent_identifies_clash_verge_before_suki() {
         .unwrap();
     assert_eq!(agent, crate::network::DEFAULT_USER_AGENT);
     // CV's identity follows docs/reference/cv/cv-upstream-sync.md, independently of Suki releases.
-    assert!(agent.starts_with("clash-verge/v2.6.0 "));
-    assert!(agent.contains(" Suki-Clash/"));
+    assert!(agent.starts_with("suki-clash/"));
+    assert!(agent.ends_with(" clash-verge/v2.6.0"));
 }
 
 #[tokio::test]

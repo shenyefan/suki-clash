@@ -1,6 +1,7 @@
 use super::Overview;
 use crate::ui;
-use crate::ui::theme::{self, layout, opacity, space, stroke, text};
+use crate::ui::theme::{self, layout, space, text};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     base::plot::AxisLabelPlacement,
     component::{
@@ -38,24 +39,12 @@ impl Overview {
             use gpui_kit::test::TestSupportExt;
             plot.test_support()
         };
-        plot.relative()
-            .size_full()
-            .min_h(space::NONE)
-            .child(v_flex().absolute().size_full().justify_between().children(
-                (0..layout::EMPTY_CHART_GRID_LINES).map(|_| {
-                    div()
-                        .w_full()
-                        .border_b(stroke::HAIRLINE)
-                        .border_color(cx.theme().foreground.opacity(opacity::PREFERENCES_DIVIDER))
-                }),
-            ))
-            .child(
-                h_flex()
-                    .relative()
-                    .size_full()
-                    .justify_center()
-                    .child(ui::muted(message, cx).text_size(text::CAPTION)),
-            )
+        plot.size_full().min_h(space::NONE).child(
+            ui::empty_inline(assets::IconName::ChartNoAxesColumn, message, "", cx)
+                .size_full()
+                .min_h(space::NONE)
+                .py(space::NONE),
+        )
     }
 
     fn value(label: &str, value: &str, unit: &str, cx: &App) -> Div {
@@ -226,10 +215,23 @@ impl Overview {
                     }),
             )
             .child(
-                h_flex()
-                    .gap(space::SECTION)
-                    .child(Self::context("节点", node_latency, text::CAPTION, cx))
-                    .children(self.connection_contexts(cx)),
+                if runtime.latency.is_none()
+                    && node_latency == "—"
+                    && runtime.statistics.connections.is_none()
+                    && runtime.memory.is_none()
+                {
+                    ui::empty_inline(assets::IconName::Gauge, "暂无运行信息", "", cx)
+                        .flex_1()
+                        .min_h(space::NONE)
+                        .py(space::NONE)
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .gap(space::SECTION)
+                        .child(Self::context("节点", node_latency, text::CAPTION, cx))
+                        .children(self.connection_contexts(cx))
+                        .into_any_element()
+                },
             )
     }
 
@@ -308,64 +310,79 @@ impl Overview {
                             })),
                     ),
             )
-            .child(
-                h_flex()
-                    .items_baseline()
-                    .gap(space::XS)
-                    .text_size(text::METRIC)
-                    .font_weight(text::EMPHASIS)
-                    .child(total_value)
-                    .child(total_unit),
-            )
-            .child(
-                v_flex()
-                    .gap(space::SM)
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(
-                                v_flex()
-                                    .child(ui::muted("上传", cx).text_size(text::CAPTION))
-                                    .child(
-                                        div()
-                                            .font_weight(text::EMPHASIS)
-                                            .text_color(theme::upload_color(cx))
-                                            .child(show(up)),
-                                    ),
-                            )
-                            .child(
-                                v_flex()
-                                    .items_end()
-                                    .child(ui::muted("下载", cx).text_size(text::CAPTION))
-                                    .child(
-                                        div()
-                                            .font_weight(text::EMPHASIS)
-                                            .text_color(theme::download_color(cx))
-                                            .child(show(down)),
-                                    ),
-                            ),
+            .when(available && period.samples > 0, |view| {
+                view.child(
+                    h_flex()
+                        .items_baseline()
+                        .gap(space::XS)
+                        .text_size(text::METRIC)
+                        .font_weight(text::EMPHASIS)
+                        .child(total_value)
+                        .child(total_unit),
+                )
+                .child(
+                    v_flex()
+                        .gap(space::SM)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .child(
+                                    v_flex()
+                                        .child(ui::muted("上传", cx).text_size(text::CAPTION))
+                                        .child(
+                                            div()
+                                                .font_weight(text::EMPHASIS)
+                                                .text_color(theme::upload_color(cx))
+                                                .child(show(up)),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .items_end()
+                                        .child(ui::muted("下载", cx).text_size(text::CAPTION))
+                                        .child(
+                                            div()
+                                                .font_weight(text::EMPHASIS)
+                                                .text_color(theme::download_color(cx))
+                                                .child(show(down)),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .h(layout::OVERVIEW_TOTAL_BAR_HEIGHT)
+                                .gap(space::XS)
+                                .child(div().h_full().w(relative(share)).rounded_full().bg(
+                                    if available && total > 0 {
+                                        theme::upload_color(cx)
+                                    } else {
+                                        cx.theme().muted
+                                    },
+                                ))
+                                .child(div().h_full().flex_1().rounded_full().bg(
+                                    if available && total > 0 {
+                                        theme::download_color(cx)
+                                    } else {
+                                        cx.theme().muted
+                                    },
+                                )),
+                        ),
+                )
+            })
+            .when(!available || period.samples == 0, |view| {
+                view.child(
+                    ui::empty_inline(
+                        assets::IconName::ChartNoAxesColumn,
+                        "暂无累计流量记录",
+                        "",
+                        cx,
                     )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .h(layout::OVERVIEW_TOTAL_BAR_HEIGHT)
-                            .gap(space::XS)
-                            .child(div().h_full().w(relative(share)).rounded_full().bg(
-                                if available && total > 0 {
-                                    theme::upload_color(cx)
-                                } else {
-                                    cx.theme().muted
-                                },
-                            ))
-                            .child(div().h_full().flex_1().rounded_full().bg(
-                                if available && total > 0 {
-                                    theme::download_color(cx)
-                                } else {
-                                    cx.theme().muted
-                                },
-                            )),
-                    ),
-            )
+                    .flex_1()
+                    .min_h(space::NONE)
+                    .py(space::NONE),
+                )
+            })
     }
     fn history_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let runtime = self.session.read(cx).runtime();
@@ -447,7 +464,17 @@ impl Overview {
                             })),
                     ),
             )
-            .child(frame.child(plot))
+            .child(frame.child(
+                if runtime.history.hours.iter().any(|hour| hour.samples > 0) {
+                    plot.into_any_element()
+                } else {
+                    ui::empty_inline(assets::IconName::ChartNoAxesColumn, "暂无流量记录", "", cx)
+                        .size_full()
+                        .min_h(space::NONE)
+                        .py(space::NONE)
+                        .into_any_element()
+                },
+            ))
     }
     fn rankings_card(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let runtime = self.session.read(cx).runtime();
@@ -620,7 +647,11 @@ impl Overview {
                 }
             }
         } else {
-            card = card.child(ui::muted("暂无 IP 信息", cx));
+            card = card.child(
+                ui::empty_inline(assets::IconName::Globe, "暂无 IP 信息", "", cx)
+                    .flex_1()
+                    .min_h(space::NONE),
+            );
         }
         card.into_any_element()
     }

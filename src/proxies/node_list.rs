@@ -373,6 +373,7 @@ impl ProxiesPage {
                         IconName::PinOff,
                         "恢复自动选择",
                     )
+                    .disabled(self.session.read(cx).core_busy())
                     .on_click(move |_, window, cx| {
                         crate::core::request(
                             crate::core::Command::Proxy(super::runtime::Action::Unfix {
@@ -596,7 +597,9 @@ impl ProxiesPage {
         )))
         .ghost()
         .disabled(
-            !node.resolved() || matches!(group.kind, GroupKind::LoadBalance | GroupKind::Relay),
+            self.session.read(cx).core_busy()
+                || !node.resolved()
+                || matches!(group.kind, GroupKind::LoadBalance | GroupKind::Relay),
         )
         .with_size(control::STANDARD)
         .track_focus(&focus)

@@ -374,13 +374,14 @@ pub(crate) fn surface(cx: &App) -> Div {
 pub(crate) fn mode_tabs(session: &Entity<Session>, id: &'static str, cx: &App) -> TabBar {
     use gpui_kit::prelude::FluentBuilder as _;
     let current = session.read(cx).mode();
+    let busy = session.read(cx).core_busy();
     TabBar::new(id)
         .segmented()
         .small()
         .children([
-            Tab::new().label("规则"),
-            Tab::new().label("全局"),
-            Tab::new().label("直连"),
+            Tab::new().label("规则").disabled(busy),
+            Tab::new().label("全局").disabled(busy),
+            Tab::new().label("直连").disabled(busy),
         ])
         .map(|tabs| match current {
             Some(mode) => tabs.selected_index(match mode {

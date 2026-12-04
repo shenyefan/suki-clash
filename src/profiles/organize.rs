@@ -36,20 +36,32 @@ impl ProfilesPage {
         &mut self,
         id: u64,
         target: u64,
+        after: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.saving || self.session.read(cx).core_busy() || id == target {
             return;
         }
-        let (Some(from), Some(to)) = (
-            self.documents.iter().position(|doc| doc.id == id),
-            self.documents.iter().position(|doc| doc.id == target),
-        ) else {
+        let Some(from) = self.documents.iter().position(|doc| doc.id == id) else {
+            return;
+        };
+        let Some(original_target) = self.documents.iter().position(|doc| doc.id == target) else {
             return;
         };
         let mut documents = self.documents.clone();
         let document = documents.remove(from);
+        let Some(target) = documents.iter().position(|doc| doc.id == target) else {
+            return;
+        };
+        let to = if self.overrides {
+            target + usize::from(after)
+        } else {
+            original_target
+        };
+        if from == to {
+            return;
+        }
         documents.insert(to, document);
         let active = self.desired_profile;
         let draft = documents.clone();

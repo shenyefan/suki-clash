@@ -1,5 +1,5 @@
 pub(crate) use crate::proxies::runtime::ProxyMode;
-/// Read-only projection of observed runtime state shared by the feature views.
+/// Shared runtime presentation, including pending proxy choices owned by the controller.
 #[derive(Default)]
 pub(crate) struct Session {
     core: crate::core::Snapshot,

@@ -16,7 +16,7 @@
 
 ## 简介
 
-Suki Clash 使用 GPUI Kit 构建原生桌面界面，以 Mihomo 为代理内核，提供订阅管理、代理切换、连接查看、流量统计和配置管理等功能。
+Suki Clash 使用 GPUI Kit 的 GPUI Fast 后端构建原生桌面界面，以 Mihomo 为代理内核，提供订阅管理、代理切换、连接查看、流量统计和配置管理等功能。
 
 项目面向 Windows、macOS 和 Linux 开发。不同平台的系统代理、TUN、服务和权限能力存在差异，实际验证范围见[平台生命周期记录](docs/reviews/platform/lifecycle.md)。
 
