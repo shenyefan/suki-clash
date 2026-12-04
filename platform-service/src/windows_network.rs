@@ -237,6 +237,7 @@ mod native {
     }
     #[cfg(feature = "standalone")]
     fn firewall(app_root: &std::path::Path, owner_key: &str) -> Result<()> {
+        use anyhow::Context as _;
         use windows::{
             Win32::{
                 Foundation::VARIANT_BOOL,
@@ -252,7 +253,9 @@ mod native {
             core::BSTR,
         };
         unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+                .ok()
+                .context("初始化防火墙 COM")?;
         }
         struct Com;
         impl Drop for Com {
@@ -262,8 +265,9 @@ mod native {
         }
         let _com = Com;
         let policy: INetFwPolicy2 =
-            unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }?;
-        let rules = unsafe { policy.Rules() }?;
+            unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
+                .context("创建防火墙策略对象")?;
+        let rules = unsafe { policy.Rules() }.context("读取防火墙规则集合")?;
         let approved = crate::service_paths()?.core_dir().join("mihomo.exe");
         let local = app_root.join("core").join("mihomo.exe");
         let mut targets = Vec::new();
@@ -290,31 +294,39 @@ mod native {
         let applied = (|| -> Result<()> {
             for (name, core) in targets {
                 let name = BSTR::from(name);
+                // Firewall rules use Win32 program paths, not canonical NT namespace paths.
+                let application = BSTR::from(dunce::simplified(&core).to_string_lossy().as_ref());
                 let previous = match unsafe { rules.Item(&name) } {
                     Ok(rule) => Some(rule),
                     Err(error) if error.code() == windows::core::HRESULT::from_win32(2) => None,
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(error).context("读取既有防火墙规则"),
                 };
                 let rule: INetFwRule =
-                    unsafe { CoCreateInstance(&NetFwRule, None, CLSCTX_INPROC_SERVER) }?;
+                    unsafe { CoCreateInstance(&NetFwRule, None, CLSCTX_INPROC_SERVER) }
+                        .context("创建防火墙规则对象")?;
                 unsafe {
-                    rule.SetName(&name)?;
-                    rule.SetApplicationName(&BSTR::from(core.to_string_lossy().as_ref()))?;
-                    rule.SetProtocol(256)?;
-                    rule.SetDirection(NET_FW_RULE_DIR_IN)?;
-                    rule.SetProfiles(NET_FW_PROFILE2_ALL.0)?;
-                    rule.SetAction(NET_FW_ACTION_ALLOW)?;
-                    rule.SetEnabled(VARIANT_BOOL(-1))?;
+                    rule.SetName(&name).context("设置防火墙规则名称")?;
+                    rule.SetApplicationName(&application)
+                        .context("设置防火墙程序路径")?;
+                    rule.SetProtocol(256).context("设置防火墙协议")?;
+                    rule.SetDirection(NET_FW_RULE_DIR_IN)
+                        .context("设置防火墙方向")?;
+                    rule.SetProfiles(NET_FW_PROFILE2_ALL.0)
+                        .context("设置防火墙配置文件")?;
+                    rule.SetAction(NET_FW_ACTION_ALLOW)
+                        .context("设置防火墙动作")?;
+                    rule.SetEnabled(VARIANT_BOOL(-1))
+                        .context("启用防火墙规则")?;
                 }
                 if previous.is_some() {
-                    unsafe { rules.Remove(&name) }?;
+                    unsafe { rules.Remove(&name) }.context("移除既有防火墙规则")?;
                 }
                 changed.push((name.clone(), previous, false));
-                unsafe { rules.Add(&rule) }?;
+                unsafe { rules.Add(&rule) }.context("提交防火墙规则")?;
                 if let Some(record) = changed.last_mut() {
                     record.2 = true;
                 }
-                let observed = unsafe { rules.Item(&name) }?;
+                let observed = unsafe { rules.Item(&name) }.context("回读防火墙规则")?;
                 ensure!(
                     unsafe { observed.Enabled() }?.as_bool()
                         && unsafe { observed.Direction() }? == NET_FW_RULE_DIR_IN
@@ -324,14 +336,14 @@ mod native {
                     "防火墙规则回读不一致"
                 );
                 ensure!(
-                    unsafe { observed.ApplicationName() }? == core.to_string_lossy(),
+                    unsafe { observed.ApplicationName() }? == application,
                     "防火墙程序路径回读不一致"
                 );
             }
             Ok(())
         })();
         if let Err(error) = applied {
-            let mut failures = vec![error.to_string()];
+            let mut failures = vec![format!("{error:#}")];
             for (name, previous, added) in changed.into_iter().rev() {
                 if added && let Err(error) = unsafe { rules.Remove(&name) } {
                     failures.push(format!("新规则清理失败：{error}"));

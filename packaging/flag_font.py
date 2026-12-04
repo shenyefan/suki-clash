@@ -18,10 +18,9 @@ def build(source: Path, destination: Path):
     options.glyph_names = True
     options.layout_features = ["*"]
     subsetter = subset.Subsetter(options=options)
-    subsetter.populate(unicodes=[
-        *range(0x1F1E6, 0x1F200), 0x1F3F4,
-        *range(0xE0061, 0xE007B), 0xE007F,
-    ])
+    # Only regional-indicator country/territory flags belong to this font.
+    # Leave whole ZWJ and tag sequences to the platform emoji font.
+    subsetter.populate(unicodes=range(0x1F1E6, 0x1F200))
     subsetter.subset(font)
     glyphs = font["glyf"]
     for name, layers in font["COLR"].ColorLayers.items():

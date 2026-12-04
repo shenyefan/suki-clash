@@ -788,6 +788,7 @@ impl Actor {
                     }
                     self.snapshot.operation_active=true;
                     self.snapshot.operation_committed=false;
+                    self.snapshot.proxy_selection=None;
                     self.snapshot.operation_module=Some(if matches!(&request.command,Command::Profiles(_)) {"profiles"} else if matches!(&request.command,Command::Overrides(_)|Command::ScriptLogs(_)){"overrides"}else {"core"});
                     self.snapshot.information=None;
                     self.snapshot.recovery=None;
@@ -927,7 +928,7 @@ impl Actor {
                         Err(error) => Err(error),
                     };
                     if matches!(&request.command, Command::Proxy(_)) {
-                        self.control_refresh.send_modify(|control| control.proxies = control.proxies.wrapping_add(1));
+                        self.control_refresh.send_modify(|control| control.proxies = request.id);
                     }
                     self.snapshot.operation_active=false;
                     self.snapshot.progress=None;
@@ -2692,6 +2693,17 @@ impl Actor {
                 service_started.elapsed().as_millis(),
                 self.snapshot.service_state.label()
             );
+            if tun_requested
+                && let super::privileged::State::VersionMismatch(actual) =
+                    &self.snapshot.service_state
+            {
+                self.snapshot.recovery = Some(super::Recovery::TunService);
+                return Err(format!(
+                    "{}（当前 {actual}，需要 {}）",
+                    super::privileged::UPDATE_REQUIRED,
+                    suki_service::VERSION
+                ));
+            }
             if let super::privileged::State::Rejected(reason) = &self.snapshot.service_state {
                 return Err(reason.clone());
             }

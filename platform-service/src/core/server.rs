@@ -842,7 +842,7 @@ pub(super) async fn handle_request(ctx: RequestContext) -> Result<HttpResponse> 
             .await
             {
                 Ok(Ok(apps)) => ok_json(apps),
-                Ok(Err(error)) => service_unavailable(error.to_string()),
+                Ok(Err(error)) => service_unavailable(format!("{error:#}")),
                 Err(error) => service_unavailable(error.to_string()),
             }
         }

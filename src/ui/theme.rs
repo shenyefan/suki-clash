@@ -70,7 +70,6 @@ pub(crate) mod layout {
     pub(crate) const OVERVIEW_DETAILS_HEIGHT: Rems = rems(20.);
     pub(crate) const EMPTY_STATE_HEIGHT: Rems = rems(18.);
     pub(crate) const EMPTY_INLINE_HEIGHT: Rems = rems(6.);
-    pub(crate) const EMPTY_CHART_GRID_LINES: usize = 3;
     pub(crate) const QR_SIZE: Rems = rems(16.);
     pub(crate) const EDITOR_HEIGHT: Rems = rems(24.);
     pub(crate) const DIALOG_COMPACT_HEIGHT: Rems = rems(14.);

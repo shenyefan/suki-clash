@@ -2,6 +2,14 @@
 use super::launch::Launch;
 use crate::storage::AppPaths;
 use suki_service::{OwnerCredentials, OwnerSessionProof, ServiceStatusSnapshot};
+pub(super) const UPDATE_REQUIRED: &str = "后台服务版本不一致，请前往虚拟网卡页面更新服务";
+
+#[derive(Debug, thiserror::Error)]
+#[error("后台服务版本不一致（当前 {actual}，需要 {expected}），请前往虚拟网卡页面更新服务")]
+struct BuildMismatch {
+    actual: String,
+    expected: &'static str,
+}
 #[derive(Clone)]
 pub(super) struct Session {
     credentials: OwnerCredentials,
@@ -54,7 +62,17 @@ where
             }
         };
         match result {
-            Ok(reply) => return suki_service::validate_protocol_response(reply),
+            Ok(reply) => {
+                let actual = suki_service::validate_protocol_response(reply)?;
+                if actual.build_version != suki_service::VERSION {
+                    return Err(BuildMismatch {
+                        actual: actual.build_version,
+                        expected: suki_service::VERSION,
+                    }
+                    .into());
+                }
+                return Ok(actual);
+            }
             Err(error) => {
                 if !suki_service::is_read_unavailable(&error) {
                     return Err(error);
@@ -258,7 +276,25 @@ mod policy_tests {
             build_version: "different-build".into(),
             ..current
         };
-        let state = super::observed_state(Ok(different)).await;
+        let attempts = std::cell::Cell::new(0);
+        let checked = super::await_protocol(std::time::Duration::from_secs(1), || {
+            attempts.set(attempts.get() + 1);
+            std::future::ready(Ok(suki_service::Response {
+                code: 0,
+                message: String::new(),
+                data: Some(different.clone()),
+            }))
+        })
+        .await;
+        assert_eq!(attempts.get(), 1, "a mismatching build must not be retried");
+        assert!(
+            checked
+                .as_ref()
+                .unwrap_err()
+                .to_string()
+                .contains("虚拟网卡页面更新服务")
+        );
+        let state = super::observed_state(checked).await;
         assert_eq!(
             state,
             super::State::VersionMismatch("different-build".into())
@@ -545,7 +581,9 @@ pub(crate) enum State {
 }
 impl State {
     fn from_error(error: anyhow::Error) -> Self {
-        if let Some(suki_service::RequestError::ProtocolMismatch { actual, .. }) =
+        if let Some(error) = error.downcast_ref::<BuildMismatch>() {
+            Self::VersionMismatch(error.actual.clone())
+        } else if let Some(suki_service::RequestError::ProtocolMismatch { actual, .. }) =
             error.downcast_ref::<suki_service::RequestError>()
         {
             Self::VersionMismatch(actual.build_version.clone())
@@ -558,7 +596,7 @@ impl State {
     pub(crate) fn reason(&self) -> Option<&str> {
         match self {
             Self::NotInstalled => Some("后台服务未安装，请安装服务"),
-            Self::VersionMismatch(_) => Some("后台服务版本不一致，请更新服务"),
+            Self::VersionMismatch(_) => Some(UPDATE_REQUIRED),
             Self::Unreachable(reason) | Self::Rejected(reason) => Some(reason),
             Self::Checking | Self::Ready => None,
         }
@@ -587,9 +625,6 @@ pub(super) async fn probe() -> State {
 }
 async fn observed_state(result: anyhow::Result<suki_service::ProtocolInfo>) -> State {
     match result {
-        Ok(info) if info.build_version != suki_service::VERSION => {
-            State::VersionMismatch(info.build_version)
-        }
         Ok(_) => State::Ready,
         Err(error) if suki_service::is_read_unavailable(&error) => {
             match tokio::task::spawn_blocking(suki_service::management::is_installed).await {

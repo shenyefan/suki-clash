@@ -68,6 +68,7 @@ pub(crate) struct MemoryUsage {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Runtime {
+    pub(crate) proxy_revision: u64,
     pub(crate) generation: u64,
     pub(crate) epoch: u64,
     pub(crate) connected: bool,
@@ -342,6 +343,7 @@ pub(super) async fn run(
         let sources=proxies.entries.values().filter(|proxy|!proxy.hidden).map(|proxy|proxy.icon.trim().to_owned()).filter(|source|!source.is_empty() && source.len()<=3*1024*1024).take(128).collect();
                                     let request=Arc::new(super::icons::Request{target:current.clone(),sources});
                                     icon_requests.send_if_modified(|old|{if old.as_ref().is_some_and(|old|old.target.generation==request.target.generation && old.target.epoch==request.target.epoch && old.sources==request.sources){false}else{*old=Some(request);true}});
+                                    runtime.proxy_revision=control_revision;
                                     runtime.connected=true;runtime.mode=Some(mode);runtime.dns_mode=dns.or_else(||current.dns_mode.clone());runtime.error=proxies.provider_error.clone();runtime.proxies=proxies;runtime.proxy_port=port;},
                                 Err(error)=>{
                                     log::trace!("代理视图获取失败，原因 {error}");

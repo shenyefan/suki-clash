@@ -9,9 +9,85 @@ pub(crate) struct TunServiceRequired;
 impl gpui_kit::EventEmitter<TunServiceRequired> for Controller {}
 
 type Completion = Box<dyn FnOnce(Result<(), String>, &mut Window, &mut App)>;
+// Keep acknowledged control values when an older monitor read arrives late.
+// Measurements, traffic and other live fields still come from the new sample.
+fn retain_proxy_selection(runtime: &mut super::Runtime, confirmed: &super::Runtime) {
+    if (runtime.generation, runtime.epoch) != (confirmed.generation, confirmed.epoch)
+        || runtime.proxy_revision >= confirmed.proxy_revision
+    {
+        return;
+    }
+    for group in confirmed.proxies.entries.keys() {
+        if let Some(selection) =
+            crate::proxies::runtime::Selection::observed(&confirmed.proxies, group)
+        {
+            selection.apply(&mut runtime.proxies, &mut runtime.mode);
+        }
+    }
+    runtime.mode = confirmed.mode;
+    runtime.proxy_revision = confirmed.proxy_revision;
+}
+struct ProxyFeedback {
+    request: u64,
+    selection: crate::proxies::runtime::Selection,
+    presentation: std::sync::Arc<super::Runtime>,
+}
+impl ProxyFeedback {
+    fn new(
+        request: u64,
+        selection: crate::proxies::runtime::Selection,
+        runtime: &super::Runtime,
+    ) -> Self {
+        let mut presentation = runtime.clone();
+        selection.apply(&mut presentation.proxies, &mut presentation.mode);
+        Self {
+            request,
+            selection,
+            presentation: std::sync::Arc::new(presentation),
+        }
+    }
+
+    fn refresh(&mut self, runtime: &super::Runtime) -> bool {
+        if (runtime.generation, runtime.epoch)
+            != (self.presentation.generation, self.presentation.epoch)
+        {
+            return false;
+        }
+        let mut presentation = runtime.clone();
+        self.selection
+            .apply(&mut presentation.proxies, &mut presentation.mode);
+        self.presentation = std::sync::Arc::new(presentation);
+        true
+    }
+
+    fn finish(
+        &mut self,
+        snapshot: &Snapshot,
+        runtime: &mut std::sync::Arc<super::Runtime>,
+    ) -> bool {
+        if (snapshot.generation, snapshot.monitor_epoch)
+            != (self.presentation.generation, self.presentation.epoch)
+        {
+            return false;
+        }
+        if snapshot.request_id == Some(self.request) {
+            let Some(selection) = &snapshot.proxy_selection else {
+                return false;
+            };
+            if runtime.proxy_revision < self.request {
+                let runtime = std::sync::Arc::make_mut(runtime);
+                selection.apply(&mut runtime.proxies, &mut runtime.mode);
+                runtime.proxy_revision = self.request;
+            }
+            return false;
+        }
+        self.refresh(runtime)
+    }
+}
 pub(crate) struct Controller {
     snapshot: Snapshot,
     runtime: std::sync::Arc<super::Runtime>,
+    proxy_feedback: Option<ProxyFeedback>,
     delay_log_sequence: u64,
     _runtime_events: Option<Task<()>>,
     service: Option<Service>,
@@ -87,7 +163,10 @@ impl Controller {
         self.service.as_mut().and_then(Service::shutdown)
     }
     pub(crate) fn runtime(&self) -> std::sync::Arc<super::Runtime> {
-        self.runtime.clone()
+        self.proxy_feedback.as_ref().map_or_else(
+            || self.runtime.clone(),
+            |feedback| feedback.presentation.clone(),
+        )
     }
     pub(crate) fn snapshot(&self) -> &Snapshot {
         &self.snapshot
@@ -123,13 +202,22 @@ pub(crate) fn attach_window(window: &Window, cx: &mut App) {
         this.set_window_visible(window.is_visible(), cx);
         let first = this.notification_window.is_none();
         this.notification_window = Some(handle);
-        first.then(|| (this.snapshot.error.clone(), this.snapshot.notice.clone()))
+        first.then(|| {
+            (
+                this.snapshot.error.clone(),
+                this.snapshot.notice.clone(),
+                this.snapshot.recovery,
+            )
+        })
     });
     cx.defer(|cx| {
         controller(cx).update(cx, |this, cx| this.sync_progress(cx));
     });
-    if let Some((error, notice)) = report {
+    if let Some((error, notice, recovery)) = report {
         cx.defer(move |cx| {
+            if error.is_some() && recovery == Some(super::Recovery::TunService) {
+                controller(cx).update(cx, |_, cx| cx.emit(TunServiceRequired));
+            }
             let _ = handle.update(cx, |_, window, cx| {
                 if let Some(error) = error {
                     crate::ui::show_error(error, window, cx);
@@ -190,6 +278,7 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
     let owner = cx.new(|_| Controller {
         snapshot,
         runtime: Default::default(),
+        proxy_feedback: None,
         delay_log_sequence: 0,
         _runtime_events: None,
         service,
@@ -300,7 +389,16 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                                     );
                                 }
                             }
+                            let mut runtime = runtime;
+                            if runtime.proxy_revision < this.runtime.proxy_revision {
+                                retain_proxy_selection(std::sync::Arc::make_mut(&mut runtime), &this.runtime);
+                            }
                             this.runtime = runtime;
+                            if let Some(feedback) = &mut this.proxy_feedback
+                                && !feedback.refresh(&this.runtime)
+                            {
+                                this.proxy_feedback = None;
+                            }
 
                             if this.visible {
                                 cx.notify();
@@ -385,6 +483,11 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                                 });
                             if !snapshot.is_busy() {
                                 this.pending = None;
+                                if let Some(feedback) = &mut this.proxy_feedback
+                                    && !feedback.finish(&snapshot, &mut this.runtime)
+                                {
+                                    this.proxy_feedback = None;
+                                }
                             }
                             if report.is_some() && recovery == Some(super::Recovery::TunService) {
                                 cx.emit(TunServiceRequired);
@@ -501,7 +604,16 @@ pub(crate) fn submit(command: Command, window: &mut Window, cx: &mut App) -> Res
             return Err(super::ServiceError::Busy);
         }
         let service = this.service.as_mut().ok_or(super::ServiceError::Closed)?;
+        let selection = match &command {
+            Command::Proxy(action) => {
+                crate::proxies::runtime::Selection::requested(action, &this.runtime.proxies)
+            }
+            _ => None,
+        };
         let id = service.submit(command)?;
+        if let Some(selection) = selection {
+            this.proxy_feedback = Some(ProxyFeedback::new(id, selection, &this.runtime));
+        }
         this.pending = Some(id);
         this.notification_window = Some(window.window_handle());
         cx.notify();
@@ -808,6 +920,166 @@ impl Controller {
         self.snapshot.settings.insert(key.into(), values);
         self.snapshot.revision = self.snapshot.revision.saturating_add(1);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod proxy_feedback_tests {
+    use super::*;
+    use crate::proxies::runtime::{Action, Proxies, ProxyMode, Selection};
+
+    fn runtime() -> super::super::Runtime {
+        super::super::Runtime {
+            generation: 2,
+            epoch: 3,
+            connected: true,
+            mode: Some(ProxyMode::Rule),
+            proxies: Proxies::parse(br#"{"proxies":{"outer":{"name":"outer","type":"Selector","all":["group"],"now":"group"},"group":{"name":"group","type":"URLTest","all":["DIRECT","REJECT"],"now":"DIRECT","fixed":"DIRECT"},"DIRECT":{"name":"DIRECT","type":"Direct"},"REJECT":{"name":"REJECT","type":"Reject"}}}"#, &[]).unwrap(),
+            ..Default::default()
+        }
+    }
+
+    fn feedback(runtime: &super::super::Runtime) -> ProxyFeedback {
+        let action = Action::Select {
+            group: "group".into(),
+            node: "REJECT".into(),
+            generation: 2,
+            epoch: 3,
+        };
+        ProxyFeedback::new(
+            7,
+            Selection::requested(&action, &runtime.proxies).unwrap(),
+            runtime,
+        )
+    }
+
+    fn completed(selection: Option<Selection>) -> Snapshot {
+        Snapshot {
+            generation: 2,
+            monitor_epoch: 3,
+            request_id: Some(7),
+            proxy_selection: selection,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn proxy_feedback_is_immediate_and_keeps_nested_paths_consistent() {
+        let runtime = runtime();
+        let feedback = feedback(&runtime);
+        let presentation = &feedback.presentation;
+        assert_eq!(presentation.proxies.selected("group"), Some("REJECT"));
+        assert_eq!(
+            presentation.proxies.entries["group"].fixed.as_deref(),
+            Some("REJECT")
+        );
+        let path = presentation
+            .proxies
+            .selected_path(&presentation.proxies.members["outer"][0])
+            .unwrap();
+        assert_eq!(path.last().unwrap().name, "REJECT");
+        assert_eq!(runtime.proxies.selected("group"), Some("DIRECT"));
+        assert_eq!(presentation.proxies.members, runtime.proxies.members);
+        assert_eq!(presentation.statistics, runtime.statistics);
+    }
+
+    #[test]
+    fn proxy_feedback_preserves_live_samples_without_reverting_pending_selection() {
+        let mut runtime = runtime();
+        let mut feedback = feedback(&runtime);
+        runtime.statistics.upload_rate = Some(4096);
+        assert!(feedback.refresh(&runtime));
+        assert_eq!(feedback.presentation.statistics.upload_rate, Some(4096));
+        assert_eq!(
+            feedback.presentation.proxies.selected("group"),
+            Some("REJECT")
+        );
+    }
+
+    #[test]
+    fn proxy_feedback_failure_uses_readback_or_discards_the_unconfirmed_choice() {
+        let mut runtime = std::sync::Arc::new(runtime());
+        let mut feedback = feedback(&runtime);
+        let mut failed = completed(Selection::observed(&runtime.proxies, "group"));
+        failed.error = Some("内核拒绝切换".into());
+        assert!(!feedback.finish(&failed, &mut runtime));
+        assert_eq!(runtime.proxies.selected("group"), Some("DIRECT"));
+        assert!(!feedback.finish(&completed(None), &mut runtime));
+    }
+
+    #[test]
+    fn proxy_feedback_retains_committed_selection_after_later_failure_until_fresh_read() {
+        let mut runtime = std::sync::Arc::new(runtime());
+        let mut feedback = feedback(&runtime);
+        let mut snapshot = completed(Some(feedback.selection.clone()));
+        snapshot.error = Some("节点已切换；保存失败".into());
+        snapshot.operation_committed = true;
+        assert!(!feedback.finish(&snapshot, &mut runtime));
+        assert_eq!(runtime.proxies.selected("group"), Some("REJECT"));
+        // Other samples may still contain a control read started before the command.
+        let mut stale = super::super::Runtime::clone(&runtime);
+        stale.proxy_revision = 6;
+        stale.proxies.entries.get_mut("group").unwrap().now = Some("DIRECT".into());
+        stale.statistics.upload_rate = Some(8192);
+        retain_proxy_selection(&mut stale, &runtime);
+        assert_eq!(stale.proxies.selected("group"), Some("REJECT"));
+        assert_eq!(stale.statistics.upload_rate, Some(8192));
+        stale.proxy_revision = 8;
+        stale.proxies.entries.get_mut("group").unwrap().now = Some("DIRECT".into());
+        retain_proxy_selection(&mut stale, &runtime);
+        assert_eq!(stale.proxies.selected("group"), Some("DIRECT"));
+    }
+
+    #[test]
+    fn proxy_feedback_sequential_commands_keep_the_previously_confirmed_group() {
+        let mut runtime = std::sync::Arc::new(runtime());
+        let mut first = feedback(&runtime);
+        assert!(!first.finish(&completed(Some(first.selection.clone())), &mut runtime));
+        let second = ProxyFeedback::new(8, Selection::Mode(ProxyMode::Global), &runtime);
+        assert_eq!(second.presentation.mode, Some(ProxyMode::Global));
+        assert_eq!(
+            second.presentation.proxies.selected("group"),
+            Some("REJECT")
+        );
+        let mut failed = completed(None);
+        failed.request_id = Some(8);
+        let mut second = second;
+        assert!(!second.finish(&failed, &mut runtime));
+        assert_eq!(runtime.mode, Some(ProxyMode::Rule));
+        assert_eq!(runtime.proxies.selected("group"), Some("REJECT"));
+    }
+
+    #[test]
+    fn proxy_feedback_expires_with_kernel_or_configuration_identity() {
+        let mut runtime = runtime();
+        let mut feedback = feedback(&runtime);
+        runtime.epoch += 1;
+        assert!(!feedback.refresh(&runtime));
+        runtime.epoch -= 1;
+        runtime.generation += 1;
+        assert!(!feedback.refresh(&runtime));
+    }
+
+    #[test]
+    fn proxy_feedback_mode_and_unfix_share_the_same_immediate_presentation() {
+        let runtime = runtime();
+        let mode =
+            Selection::requested(&Action::Mode(ProxyMode::Global), &runtime.proxies).unwrap();
+        let mode = ProxyFeedback::new(7, mode, &runtime);
+        assert_eq!(mode.presentation.mode, Some(ProxyMode::Global));
+        assert_eq!(runtime.mode, Some(ProxyMode::Rule));
+        let unfix = Selection::requested(
+            &Action::Unfix {
+                group: "group".into(),
+                generation: 2,
+                epoch: 3,
+            },
+            &runtime.proxies,
+        )
+        .unwrap();
+        let unfix = ProxyFeedback::new(7, unfix, &runtime);
+        assert!(unfix.presentation.proxies.entries["group"].fixed.is_none());
+        assert_eq!(unfix.presentation.proxies.selected("group"), Some("DIRECT"));
     }
 }
 

@@ -145,6 +145,7 @@ pub(crate) struct Snapshot {
     information: Option<String>,
     operation_active: bool,
     operation_committed: bool,
+    proxy_selection: Option<crate::proxies::runtime::Selection>,
     operation_module: Option<&'static str>,
     progress: Option<TransferProgress>,
     resources: Resources,

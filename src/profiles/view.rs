@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     ui,
-    ui::theme::{control, layout, opacity, profile, space, text},
+    ui::theme::{control, layout, opacity, profile, space, stroke, text},
 };
 use gpui_kit::{
     assets::IconName,
@@ -14,7 +14,7 @@ use gpui_kit::{
         checkbox::Checkbox,
         h_flex,
         input::Input,
-        menu::DropdownMenu,
+        menu::{ContextMenuExt, DropdownMenu, PopupMenu},
         switch::Switch,
         v_flex,
     },
@@ -31,8 +31,8 @@ impl ProfilesPage {
         let remote = document.is_remote();
         let overrides = self.overrides;
         let home = document.home.clone();
-        let menu = ui::icon_button(("document-menu", id), IconName::Ellipsis, "订阅操作")
-            .dropdown_menu(move |menu, _, _| {
+        let build_menu =
+            move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
                 let mut menu = menu;
                 for (action, icon) in [
                     ("编辑信息", IconName::Pencil),
@@ -95,7 +95,17 @@ impl ProfilesPage {
                             owner.update(cx, |this, cx| this.document_action(id, "删除", w, cx))
                         },
                     ))
-            });
+            };
+        let menu = ui::icon_button(
+            ("document-menu", id),
+            IconName::Ellipsis,
+            if overrides {
+                "覆写操作"
+            } else {
+                "订阅操作"
+            },
+        )
+        .dropdown_menu(build_menu.clone());
         let source = if document.is_remote() {
             url::Url::parse(&document.url)
                 .ok()
@@ -120,23 +130,66 @@ impl ProfilesPage {
             document.kind.label().into()
         };
         let focus = self.card_focus[&id].clone();
+        let draggable = !self.saving && !self.session.read(cx).core_busy();
+        let drag_owner = cx.entity();
         div()
             .id(("profile-card-drag", id))
-            .on_drag(
-                super::organize::DocumentDrag {
-                    id,
-                    name: document.name.clone(),
-                    overrides: false,
-                },
-                |drag, _, _, cx| cx.new(|_| drag.clone()),
-            )
+            .when(overrides, |card| card.relative())
+            .when(!overrides || draggable, |card| {
+                card.on_drag(
+                    super::organize::DocumentDrag {
+                        id,
+                        name: document.name.clone(),
+                        overrides,
+                    },
+                    move |drag, _, _, cx| {
+                        if overrides {
+                            drag_owner.update(cx, |this, cx| {
+                                this.document_drop = None;
+                                cx.notify();
+                            });
+                        }
+                        cx.new(|_| drag.clone())
+                    },
+                )
+            })
+            .when(overrides, |card| {
+                card.can_drop(move |value, _, _| {
+                    draggable
+                        && value
+                            .downcast_ref::<super::organize::DocumentDrag>()
+                            .is_some_and(|drag| drag.overrides == overrides && drag.id != id)
+                })
+                .on_drag_move(cx.listener(
+                    move |this, event: &DragMoveEvent<super::organize::DocumentDrag>, _, cx| {
+                        if event.drag(cx).overrides == overrides
+                            && event.drag(cx).id != id
+                            && event.bounds.contains(&event.event.position)
+                        {
+                            let target =
+                                Some((id, event.event.position.x >= event.bounds.center().x));
+                            if this.document_drop != target {
+                                this.document_drop = target;
+                                cx.notify();
+                            }
+                        } else if this.document_drop.is_some_and(|(target, _)| target == id) {
+                            this.document_drop = None;
+                            cx.notify();
+                        }
+                    },
+                ))
+            })
             .drag_over::<super::organize::DocumentDrag>(|style, _, _, cx| {
                 style.bg(cx.theme().accent)
             })
             .on_drop(
                 cx.listener(move |this, drag: &super::organize::DocumentDrag, w, cx| {
-                    if !drag.overrides {
-                        this.move_document(drag.id, id, w, cx)
+                    if !overrides && !drag.overrides {
+                        this.move_document(drag.id, id, false, w, cx);
+                    } else if drag.overrides == overrides
+                        && let Some((target, after)) = this.document_drop.take()
+                    {
+                        this.move_document(drag.id, target, after, w, cx);
                     }
                 }),
             )
@@ -160,9 +213,9 @@ impl ProfilesPage {
                                 this.selected.insert(id);
                             }
                             cx.notify();
-                        } else if !this.overrides
-                            && this.session.read(cx).active_profile_id() != Some(id)
-                        {
+                        } else if this.overrides {
+                            this.document_action(id, "编辑文件", window, cx);
+                        } else if this.session.read(cx).active_profile_id() != Some(id) {
                             this.select_profile(id, window, cx);
                         }
                     }))
@@ -229,7 +282,11 @@ impl ProfilesPage {
                                             ui::icon_button(
                                                 ("update-document", id),
                                                 IconName::RefreshCw,
-                                                "更新订阅",
+                                                if overrides {
+                                                    "更新覆写"
+                                                } else {
+                                                    "更新订阅"
+                                                },
                                             )
                                             .on_click(
                                                 cx.listener(move |this, _, w, cx| {
@@ -248,11 +305,25 @@ impl ProfilesPage {
                             )
                             .child(
                                 h_flex().gap(space::SM).h(profile::SOURCE_HEIGHT).child(
-                                    ui::muted(format!("{source} · {schedule}"), cx)
-                                        .flex_1()
-                                        .min_w(space::NONE)
-                                        .truncate()
-                                        .text_size(profile::META_SIZE),
+                                    ui::muted(
+                                        if overrides {
+                                            format!(
+                                                "{} · {}",
+                                                document.stage(),
+                                                document
+                                                    .scope_profile
+                                                    .map(|_| document.scope_name.as_str())
+                                                    .unwrap_or("所有订阅")
+                                            )
+                                        } else {
+                                            format!("{source} · {schedule}")
+                                        },
+                                        cx,
+                                    )
+                                    .flex_1()
+                                    .min_w(space::NONE)
+                                    .truncate()
+                                    .text_size(profile::META_SIZE),
                                 ),
                             )
                             .when_some(document.usage.as_ref(), |card, usage| {
@@ -314,8 +385,13 @@ impl ProfilesPage {
                                                         "启用{}",
                                                         document.name
                                                     ))
+                                                    .disabled(
+                                                        self.saving
+                                                            || self.session.read(cx).core_busy(),
+                                                    )
                                                     .on_change(cx.listener(
                                                         move |this, value, w, cx| {
+                                                            cx.stop_propagation();
                                                             let mut documents =
                                                                 this.documents.clone();
                                                             if let Some(doc) = documents
@@ -344,6 +420,30 @@ impl ProfilesPage {
                             }),
                     ),
             )
+            .when(
+                overrides
+                    && cx.has_active_drag()
+                    && self.document_drop.is_some_and(|(target, _)| target == id),
+                |card| {
+                    let after = self.document_drop == Some((id, true));
+                    let indicator = div()
+                        .id(("document-insertion", id))
+                        .absolute()
+                        .top(space::NONE)
+                        .bottom(space::NONE)
+                        .w(stroke::INSERTION)
+                        .bg(cx.theme().primary)
+                        .when(after, |line| line.right(space::NONE))
+                        .when(!after, |line| line.left(space::NONE));
+                    #[cfg(test)]
+                    let indicator = {
+                        use gpui_kit::test::TestSupportExt as _;
+                        indicator.test_support()
+                    };
+                    card.child(indicator)
+                },
+            )
+            .context_menu(build_menu)
             .into_any_element()
     }
 
@@ -406,9 +506,6 @@ impl ProfilesPage {
 
 impl Render for ProfilesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.overrides {
-            return self.overrides_view(window, cx);
-        }
         let count = self.documents.len();
         let columns = usize::from(self.columns.max(1));
         let height = (profile::MIN_HEIGHT + profile::GAP).to_pixels(window.rem_size());
@@ -444,7 +541,11 @@ impl Render for ProfilesPage {
         let owner = cx.weak_entity();
         let current_columns = self.columns;
         ui::workspace()
-            .child(ui::workspace_header("订阅", "", cx))
+            .child(ui::workspace_header(
+                if self.overrides { "覆写" } else { "订阅" },
+                "",
+                cx,
+            ))
             .child(
                 ui::workspace_toolbar()
                     .child(
@@ -582,8 +683,21 @@ impl Render for ProfilesPage {
                         this.import_paths(paths.paths().to_vec(), w, cx)
                     }))
                     .child(if count == 0 {
-                        ui::empty(IconName::Layers, "暂无订阅", "从链接或文件添加配置", cx)
-                            .into_any_element()
+                        ui::empty(
+                            if self.overrides {
+                                IconName::FileCode
+                            } else {
+                                IconName::Layers
+                            },
+                            if self.overrides {
+                                "暂无覆写"
+                            } else {
+                                "暂无订阅"
+                            },
+                            "从链接或文件添加配置",
+                            cx,
+                        )
+                        .into_any_element()
                     } else {
                         cards
                     }),
@@ -795,7 +909,8 @@ mod interaction_tests {
     }
     #[gpui_kit::test]
     fn native_card_keyboard_and_inner_checkbox_change_selection_once(cx: &mut TestAppContext) {
-        use gpui_kit::test::TestQueryExt as _;
+        use gpui_kit::MouseButton;
+        use gpui_kit::test::{TestEventExt as _, TestQueryExt as _};
         let root = tempfile::tempdir().unwrap();
         let repository = crate::integration::Repository::open(
             crate::integration::AppPaths::isolated(root.path()),
@@ -842,6 +957,29 @@ mod interaction_tests {
             assert!(page.read(cx).selected.contains(&42));
             window.press("space", cx);
             assert!(!page.read(cx).selected.contains(&42));
+            let bounds = window.find(("profile-card", 42u64)).bounds();
+            window.pointer_move(bounds.center(), None, cx);
+            window.pointer_down(bounds.center(), MouseButton::Right, cx);
+            window.pointer_up(bounds.center(), MouseButton::Right, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                !page.read(cx).selected.contains(&42),
+                "right click must not select the card"
+            );
+            for label in ["编辑信息", "编辑文件", "打开文件", "订阅增强", "删除"]
+            {
+                assert_eq!(window.find_all_by_label(label).len(), 1);
+            }
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
             window.click(("document-menu", 42u64), cx);
             for removed in ["查看详情", "编辑规则", "编辑代理", "编辑代理组"] {
                 assert!(window.try_find_by_label(removed).is_none());

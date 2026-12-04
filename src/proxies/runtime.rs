@@ -405,6 +405,69 @@ pub(crate) enum Action {
     },
     Mode(ProxyMode),
 }
+/// A requested presentation or an actual selection read back from the kernel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Selection {
+    Node {
+        group: String,
+        now: Option<String>,
+        fixed: Option<String>,
+    },
+    Mode(ProxyMode),
+}
+impl Selection {
+    pub(crate) fn observed(proxies: &Proxies, group: &str) -> Option<Self> {
+        let proxy = proxies.entries.get(group)?;
+        Some(Self::Node {
+            group: group.to_owned(),
+            now: proxy.now.clone(),
+            fixed: proxy.fixed.clone(),
+        })
+    }
+
+    pub(crate) fn requested(action: &Action, proxies: &Proxies) -> Option<Self> {
+        match action {
+            Action::Select { group, node, .. } => {
+                let proxy = proxies.entries.get(group)?;
+                Some(Self::Node {
+                    group: group.clone(),
+                    now: Some(node.clone()),
+                    fixed: if matches!(proxy.kind.as_str(), "URLTest" | "Fallback") {
+                        Some(node.clone())
+                    } else {
+                        proxy.fixed.clone()
+                    },
+                })
+            }
+            Action::Unfix { group, .. } => Some(Self::Node {
+                group: group.clone(),
+                now: proxies.entries.get(group)?.now.clone(),
+                fixed: None,
+            }),
+            Action::Mode(mode) => Some(Self::Mode(*mode)),
+            Action::Refresh => None,
+        }
+    }
+
+    pub(crate) fn apply(&self, proxies: &mut Proxies, mode: &mut Option<ProxyMode>) {
+        match self {
+            Self::Node { group, now, fixed } => {
+                if let Some(proxy) = proxies.entries.get_mut(group) {
+                    proxy.now = now.clone();
+                    proxy.fixed = fixed.clone();
+                }
+                if let Some(proxy) = proxies
+                    .records
+                    .get_mut(&format!("c:{}:{group}", group.len()))
+                {
+                    proxy.now = now.clone();
+                    proxy.fixed = fixed.clone();
+                }
+            }
+            Self::Mode(value) => *mode = Some(*value),
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub(crate) struct Test {
     pub(crate) urls: BTreeMap<String, String>,
