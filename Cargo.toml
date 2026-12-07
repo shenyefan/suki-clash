@@ -11,7 +11,7 @@ gpui-kit = { version = "0.9.1", features = ["gpui-fast", "tree-sitter-yaml", "tr
 regex = "1.13.1"
 url = "2.5.8"
 percent-encoding = "2.3.2"
-age = { version = "0.12.1", default-features = false, features = ["armor"] }
+age = { version = "0.13.0", default-features = false, features = ["armor"] }
 getrandom = "0.4.3"
 serde_yaml_ng = { version = "0.10.0", default-features = false }
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
