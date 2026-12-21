@@ -442,6 +442,7 @@ pub(super) struct Actor {
     exit_prepared: bool,
     health_failures: u8,
     owner_failures: u8,
+    owner_recovery_successes: u8,
     missing_core_failures: u8,
     service_disconnect: Option<String>,
     core_disconnect: Option<String>,
@@ -494,6 +495,7 @@ impl Actor {
             exit_prepared: false,
             health_failures: 0,
             owner_failures: 0,
+            owner_recovery_successes: 0,
             missing_core_failures: 0,
             service_disconnect: None,
             core_disconnect: None,
@@ -777,6 +779,7 @@ impl Actor {
                     if matches!(&request.command, Command::Start | Command::Stop | Command::Restart | Command::PlatformService(_)) {
                         self.health_failures = 0;
                         self.owner_failures = 0;
+                        self.owner_recovery_successes = 0;
                         self.missing_core_failures = 0;
                     }
                     self.snapshot.request_id = Some(request.id);
@@ -1100,6 +1103,13 @@ impl Actor {
         match result {
             Ok(_) => {
                 self.owner_failures = 0;
+                if self.service_disconnect.is_some() {
+                    self.owner_recovery_successes = self.owner_recovery_successes.saturating_add(1);
+                    if self.owner_recovery_successes < 3 {
+                        return;
+                    }
+                }
+                self.owner_recovery_successes = 0;
                 let pid = running.child.id();
                 self.update_disconnect(None, self.core_disconnect.clone());
                 if self.snapshot.pid != pid {
@@ -1114,9 +1124,13 @@ impl Actor {
             Err(error) => {
                 let unreachable = suki_service::is_read_unavailable(&error);
                 self.owner_failures = self.owner_failures.saturating_add(1);
+                self.owner_recovery_successes = 0;
                 let error = error.to_string();
                 if unreachable {
                     log::trace!("后台服务状态获取失败，原因 {error}");
+                    if self.owner_failures < 3 {
+                        return;
+                    }
                     self.update_disconnect(
                         Some("后台服务状态获取失败".into()),
                         self.core_disconnect.clone(),
