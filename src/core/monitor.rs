@@ -282,7 +282,7 @@ pub(super) async fn run(
                     changed=delay_events.changed(),if delay_task.is_some()=> {
                         if changed.is_err(){break;}
                         let state=delay_events.borrow_and_update().clone();
-                        if scope==Some((state.generation,state.epoch)) {runtime.proxies.measurements=state.results;runtime.proxies.testing=state.testing;runtime.proxies.batches=state.batches;runtime.delay_error=state.error;runtime.delay_logs=state.completed;send(&runtime,&updates,&observer);dirty=false;}
+                        if scope==Some((state.generation,state.epoch)) {runtime.proxies.measurements=state.results;runtime.proxies.queued=state.queued;runtime.proxies.testing=state.testing;runtime.proxies.batches=state.batches;runtime.delay_error=state.error;runtime.delay_logs=state.completed;send(&runtime,&updates,&observer);dirty=false;}
                         continue;
                     },
                     changed=icon_events.changed()=> {
@@ -339,7 +339,7 @@ pub(super) async fn run(
                                 Ok((mode,dns,mut proxies,port))=>{
                                     history.set_proxies(&proxies);
                                     let delays=delay_events.borrow();
-                                    if scope==Some((delays.generation,delays.epoch)){proxies.measurements=delays.results.clone();proxies.testing=delays.testing.clone();proxies.batches=delays.batches.clone();}
+                                    if scope==Some((delays.generation,delays.epoch)){proxies.measurements=delays.results.clone();proxies.queued=delays.queued.clone();proxies.testing=delays.testing.clone();proxies.batches=delays.batches.clone();}
         let sources=proxies.entries.values().filter(|proxy|!proxy.hidden).map(|proxy|proxy.icon.trim().to_owned()).filter(|source|!source.is_empty() && source.len()<=3*1024*1024).take(128).collect();
                                     let request=Arc::new(super::icons::Request{target:current.clone(),sources});
                                     icon_requests.send_if_modified(|old|{if old.as_ref().is_some_and(|old|old.target.generation==request.target.generation && old.target.epoch==request.target.epoch && old.sources==request.sources){false}else{*old=Some(request);true}});

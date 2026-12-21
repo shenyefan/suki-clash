@@ -677,29 +677,10 @@ impl ProxiesPage {
                             )))
                             .ghost()
                             .small()
-                            .disabled(!node.testable())
+                            .disabled(!node.testable() || node.queued)
                             .loading(node.testing())
-                            .when_else(
-                                node.delay().is_none()
-                                    && (!node.testable()
-                                        || !node.tested() && node.failure().is_none()),
-                                |button| button.icon(IconName::Gauge),
-                                |button| {
-                                    button.label(
-                                        node.delay().map(|delay| delay.to_string()).unwrap_or_else(
-                                            || {
-                                                if node.failure().is_some() {
-                                                    "失败"
-                                                } else {
-                                                    "超时"
-                                                }
-                                                .into()
-                                            },
-                                        ),
-                                    )
-                                },
-                            )
-                            .text_color(if node.testing() {
+                            .when_some(node.delay_label(), |button, label| button.label(label))
+                            .text_color(if node.testing() || node.queued || !node.testable() {
                                 cx.theme().muted_foreground
                             } else if let Some(delay) = node.delay() {
                                 if delay >= 400 {
@@ -716,7 +697,11 @@ impl ProxiesPage {
                             })
                             .accessibility_label(format!("测试{}的{}延迟", group.name, node.name()))
                             .tooltip(
-                                if node.timed_out() {
+                                if node.queued {
+                                    "等待测速"
+                                } else if node.testing() {
+                                    "测速中"
+                                } else if node.timed_out() {
                                     "测速超时"
                                 } else {
                                     node.failure().unwrap_or("测试此节点延迟")

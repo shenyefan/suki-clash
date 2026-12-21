@@ -73,6 +73,7 @@ pub(super) struct Node {
     tested: bool,
     timed_out: bool,
     failure: Option<String>,
+    pub(super) queued: bool,
     testing: bool,
     sort_key: Option<(u8, Option<u32>)>,
 }
@@ -110,6 +111,19 @@ impl Node {
     }
     pub(super) fn delay(&self) -> Option<u32> {
         self.delay.filter(|_| !self.timed_out)
+    }
+    pub(super) fn delay_label(&self) -> Option<String> {
+        if self.testing {
+            None
+        } else if self.queued || !self.testable() || !self.tested {
+            Some("-".into())
+        } else if let Some(delay) = self.delay() {
+            Some(delay.to_string())
+        } else if self.failure.is_some() {
+            Some("失败".into())
+        } else {
+            Some("超时".into())
+        }
     }
     pub(super) fn timed_out(&self) -> bool {
         self.timed_out
@@ -315,6 +329,9 @@ impl ProxyGroup {
                                     }
                                 },
                                 sort_key: None,
+                                queued: proxies
+                                    .queued
+                                    .contains(&(group.name.clone(), measurement_key.clone())),
                                 testing: proxies
                                     .testing
                                     .contains(&(group.name.clone(), measurement_key.clone())),
@@ -468,6 +485,7 @@ pub(super) fn sample_groups() -> Vec<ProxyGroup> {
         tested: true,
         timed_out: false,
         failure: None,
+        queued: false,
         testing: false,
         sort_key: None,
     })
@@ -674,10 +692,27 @@ mod advanced_search_tests {
             tested: delay.is_some() || failure.is_some(),
             timed_out: delay.is_some_and(|value| value >= 3000),
             failure: failure.map(str::to_owned),
+            queued: false,
             testing: false,
             sort_key: None,
         }
     }
+    #[test]
+    fn retesting_hides_previous_results_until_each_node_finishes() {
+        for (mut node, label) in [
+            (node("fast", Some(37), None), "37"),
+            (node("slow", Some(4000), None), "超时"),
+            (node("failed", None, Some("连接失败")), "失败"),
+        ] {
+            assert_eq!(node.delay_label().as_deref(), Some(label));
+            node.queued = true;
+            assert_eq!(node.delay_label().as_deref(), Some("-"));
+            node.queued = false;
+            node.testing = true;
+            assert_eq!(node.delay_label(), None);
+        }
+    }
+
     #[test]
     fn numeric_search_retains_raw_delay_after_display_timeout() {
         use crate::proxies::runtime::{MeasurementError, Proxies};

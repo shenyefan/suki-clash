@@ -19,6 +19,7 @@ pub(super) struct State {
     pub(super) generation: u64,
     pub(super) epoch: u64,
     pub(super) results: Measurements,
+    pub(super) queued: BTreeSet<Key>,
     pub(super) testing: BTreeSet<Key>,
     pub(super) batches: BTreeSet<Key>,
     pub(super) error: Option<(u64, String)>,
@@ -155,7 +156,11 @@ struct Progress {
     scope: (u64, u64),
     request_id: u64,
     key: Key,
-    result: Result<u32, MeasurementError>,
+    phase: Phase,
+}
+enum Phase {
+    Started,
+    Finished(Result<u32, MeasurementError>),
 }
 async fn measure(
     target: Target,
@@ -187,9 +192,19 @@ async fn measure(
             let client = target.client.clone();
             let limit = limit.clone();
             let timeout = plan.timeout;
+            let progress = progress.clone();
+            let scope = (target.generation, target.epoch);
             tasks.spawn(async move {
                 let result = match limit.acquire_owned().await {
                     Ok(_permit) => {
+                        let _ = progress
+                            .send(Progress {
+                                scope,
+                                request_id,
+                                key: (group.clone(), key.clone()),
+                                phase: Phase::Started,
+                            })
+                            .await;
                         client
                             .node_delay(&node, provider.as_deref(), &url, timeout)
                             .await
@@ -208,7 +223,7 @@ async fn measure(
                     scope: (target.generation, target.epoch),
                     request_id,
                     key: key.clone(),
-                    result: result.clone(),
+                    phase: Phase::Finished(result.clone()),
                 })
                 .await
                 .is_err()
@@ -299,15 +314,21 @@ pub(super) async fn run(
             update=results.recv()=> {
                 let Ok(update)=update else {break;};
                 if update.scope!=(state.generation,state.epoch) || reserved.get(&update.key)!=Some(&update.request_id) {continue;}
-                state.testing.remove(&update.key);
-                measured_at.insert(update.key.clone(),std::time::Instant::now());
-                state.results.insert(update.key,update.result);
+                state.queued.remove(&update.key);
+                match update.phase {
+                    Phase::Started => { state.testing.insert(update.key); }
+                    Phase::Finished(result) => {
+                        state.testing.remove(&update.key);
+                        measured_at.insert(update.key.clone(),std::time::Instant::now());
+                        state.results.insert(update.key,result);
+                    }
+                }
                 updates.send_replace(state.clone());
             },
             result=tasks.join_next(),if !tasks.is_empty()=> {
                 if let Some(Ok(Batch{scope,request_id,keys,results}))=result {
                     if scope!=(state.generation,state.epoch){continue;}
-                    for key in keys {if reserved.get(&key)==Some(&request_id){reserved.remove(&key);state.testing.remove(&key);state.batches.remove(&key);}}
+                    for key in keys {if reserved.get(&key)==Some(&request_id){reserved.remove(&key);state.queued.remove(&key);state.testing.remove(&key);state.batches.remove(&key);}}
                     let failures=results.values().filter(|result|!matches!(result,Ok(delay) if *delay>0)).count();
                     sequence=sequence.saturating_add(1);
                     state.completed.push_back((sequence,results.len(),failures));
@@ -317,7 +338,7 @@ pub(super) async fn run(
                     state.results.extend(results);updates.send_replace(state.clone());
                 } else {
                     if let Some(Err(error)) = result { log::debug!("测速任务异常退出：{error}"); }
-                    tasks.abort_all();reserved.clear();state.testing.clear();state.batches.clear();state.error=Some((0,"测速任务异常结束".into()));updates.send_replace(state.clone());
+                    tasks.abort_all();reserved.clear();state.queued.clear();state.testing.clear();state.batches.clear();state.error=Some((0,"测速任务异常结束".into()));updates.send_replace(state.clone());
                 }
             },
             request=async { if let Some(request) = automatic_request.take() { Ok(request) } else { requests.recv().await } },if tasks.len()<32=>{
@@ -331,7 +352,7 @@ pub(super) async fn run(
                         plan.requests.retain(|request|!reserved.contains_key(&(request.group.clone(),request.key.clone())));
                         if plan.requests.is_empty(){log::debug!("节点已在测速队列中，已合并");continue;}
                         let keys=plan.requests.iter().map(|request|(request.group.clone(),request.key.clone())).collect::<Vec<_>>();
-                        state.testing.extend(keys.iter().cloned());state.batches.extend(keys.iter().cloned());reserved.extend(keys.iter().cloned().map(|key|(key,request.id)));state.error=None;updates.send_replace(state.clone());
+                        state.queued.extend(keys.iter().cloned());state.batches.extend(keys.iter().cloned());reserved.extend(keys.iter().cloned().map(|key|(key,request.id)));state.error=None;updates.send_replace(state.clone());
                         if let Some(target)=target {let limit=limit.clone();let progress=progress.clone();tasks.spawn(async move {Batch{scope,request_id:request.id,keys,results:measure(target,plan,limit,request.id,progress).await}});}
                     },
                     Err(error)=>{log::debug!("测速请求被拒绝：{error}");state.error=Some((request.id,error));updates.send_replace(state.clone());}
@@ -527,6 +548,7 @@ mod tests {
                             let request=String::from_utf8_lossy(&bytes[..n]);
                             let body=if request.starts_with("GET /proxies ") {r#"{"proxies":{"g":{"name":"g","type":"Selector","all":["fast","fast","slow"],"now":"fast"},"h":{"name":"h","type":"Selector","all":["shared","shared","shared"]},"fast":{"name":"fast","type":"Socks5"},"slow":{"name":"slow","type":"Socks5"}}}"#}
                             else if request.starts_with("GET /providers/proxies ") {r#"{"providers":{"a":{"proxies":[{"name":"shared","type":"Socks5"}]},"b":{"proxies":[{"name":"shared","type":"Socks5"}]}}}"#}
+                            else if request.starts_with("GET /proxies/fast/") {gate.notified().await;r#"{"delay":37}"#}
                             else if request.starts_with("GET /proxies/slow/") {gate.notified().await;r#"{"delay":451}"#}
                             else {r#"{"delay":37}"#};
                             stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
@@ -601,12 +623,9 @@ mod tests {
         settings.insert("DelayTestConcurrency".into(), "11".into());
         crate::preferences::app::write_values(&paths, "general", &settings).unwrap();
         assert!(prepare(&paths, &target, &test).await.is_err());
-        crate::preferences::app::write_values(
-            &paths,
-            "general",
-            &crate::preferences::defaults(crate::preferences::SettingsKind::General),
-        )
-        .unwrap();
+        settings.insert("DelayTestConcurrency".into(), "1".into());
+        settings.insert("DelayTestTimeout".into(), "5000".into());
+        crate::preferences::app::write_values(&paths, "general", &settings).unwrap();
         let (_targets, changes) = watch::channel(Some(target));
         let (sender, requests) = async_channel::bounded(2);
         let (updates, mut events) = watch::channel(State::default());
@@ -625,6 +644,19 @@ mod tests {
             })
             .await
             .unwrap();
+        let fast = ("g".into(), "c:4:fast".into());
+        let slow = ("g".into(), "slow".into());
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !events.borrow().testing.contains(&fast) {
+                events.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert!(events.borrow().queued.contains(&slow));
+        assert!(!events.borrow().testing.contains(&slow));
+        assert!(!events.borrow().queued.contains(&fast));
+        release.notify_one();
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
             loop {
                 events.changed().await.unwrap();
@@ -633,10 +665,8 @@ mod tests {
                     "{:?}",
                     events.borrow().error
                 );
-                if events
-                    .borrow()
-                    .results
-                    .contains_key(&("g".into(), "c:4:fast".into()))
+                if events.borrow().results.contains_key(&fast)
+                    && events.borrow().testing.contains(&slow)
                 {
                     break;
                 }
@@ -648,6 +678,7 @@ mod tests {
         assert_eq!(partial.results[&("g".into(), "c:4:fast".into())], Ok(37));
         assert!(!partial.testing.contains(&("g".into(), "c:4:fast".into())));
         assert!(partial.testing.contains(&("g".into(), "slow".into())));
+        assert!(partial.queued.is_empty());
         assert_eq!(partial.batches.len(), 2);
         assert!(partial.completed.is_empty());
         release.notify_one();
