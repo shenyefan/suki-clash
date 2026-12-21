@@ -9,19 +9,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-static LAST_ERROR: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+static LAST_ERROR: OnceLock<Mutex<Option<(String, Instant, u32)>>> = OnceLock::new();
 
-pub(crate) fn accept_error(message: &str) -> bool {
+pub(crate) fn error_message(message: String) -> String {
     let state = LAST_ERROR.get_or_init(|| Mutex::new(None));
     let mut last = state.lock().unwrap_or_else(|error| error.into_inner());
     let now = Instant::now();
-    if last.as_ref().is_some_and(|(previous, at)| {
-        previous == message && now.duration_since(*at) < Duration::from_secs(2)
-    }) {
-        return false;
+    let count = if let Some((previous, at, count)) = last.as_ref()
+        && previous == &message
+        && now.duration_since(*at) < Duration::from_secs(2)
+    {
+        count.saturating_add(1)
+    } else {
+        1
+    };
+    *last = Some((message.clone(), now, count));
+    if count > 1 {
+        format!("{message}（x{count}）")
+    } else {
+        message
     }
-    *last = Some((message.to_owned(), now));
-    true
 }
 struct ToastLayer {
     list: Entity<NotificationList>,
@@ -116,7 +123,7 @@ pub(crate) fn current(window: &Window, cx: &App) -> Vec<Entity<Notification>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_error, init, push};
+    use super::{error_message, init, push};
     use gpui_kit::component::notification::Notification;
     use gpui_kit::component::{Theme, WindowExt, button::Button};
     use gpui_kit::test::TestWindowExt;
@@ -132,10 +139,10 @@ mod tests {
         }
     }
     #[test]
-    fn identical_errors_are_suppressed_for_a_short_window() {
-        assert!(accept_error("same error"));
-        assert!(!accept_error("same error"));
-        assert!(accept_error("different error"));
+    fn identical_errors_are_counted_for_a_short_window() {
+        assert_eq!(error_message("same error".into()), "same error");
+        assert_eq!(error_message("same error".into()), "same error（x2）");
+        assert_eq!(error_message("different error".into()), "different error");
     }
     #[gpui_kit::test]
     fn ordinary_and_undo_toasts_expire_but_progress_remains(cx: &mut TestAppContext) {

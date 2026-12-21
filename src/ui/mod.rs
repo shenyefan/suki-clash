@@ -194,9 +194,7 @@ pub(crate) fn detail_rows(details: &str, cx: &App) -> Div {
 }
 /// Validation failures use the shared native notification stack.
 pub(crate) fn show_error(message: String, window: &mut Window, cx: &mut App) {
-    if !notifications::accept_error(&message) {
-        return;
-    }
+    let message = notifications::error_message(message);
     notifications::push(
         window,
         component::notification::Notification::error(message),

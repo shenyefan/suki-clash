@@ -202,6 +202,27 @@ impl Feed {
     pub(crate) fn publish(&self, record: Record) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         for mut record in record.parts() {
+            if let Some(previous) = state.entries.back_mut()
+                && previous.level == record.level
+                && previous.source == record.source
+                && previous.origin == record.origin
+            {
+                let (base, count) = previous
+                    .message
+                    .rsplit_once("（x")
+                    .and_then(|(base, suffix)| {
+                        suffix
+                            .strip_suffix('）')?
+                            .parse::<u32>()
+                            .ok()
+                            .map(|count| (base.to_owned(), count))
+                    })
+                    .unwrap_or_else(|| (previous.message.clone(), 1));
+                if base == record.message {
+                    previous.message = format!("{base}（x{}）", count.saturating_add(1));
+                    continue;
+                }
+            }
             state.next += 1;
             record.id = state.next;
             state.entries.push_back(record);
