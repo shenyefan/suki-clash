@@ -4,6 +4,25 @@ use gpui_kit::{
     component::notification::{Notification, NotificationList},
     *,
 };
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+static LAST_ERROR: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+
+pub(crate) fn accept_error(message: &str) -> bool {
+    let state = LAST_ERROR.get_or_init(|| Mutex::new(None));
+    let mut last = state.lock().unwrap_or_else(|error| error.into_inner());
+    let now = Instant::now();
+    if last.as_ref().is_some_and(|(previous, at)| {
+        previous == message && now.duration_since(*at) < Duration::from_secs(2)
+    }) {
+        return false;
+    }
+    *last = Some((message.to_owned(), now));
+    true
+}
 struct ToastLayer {
     list: Entity<NotificationList>,
     _list_subscription: Subscription,
@@ -97,7 +116,7 @@ pub(crate) fn current(window: &Window, cx: &App) -> Vec<Entity<Notification>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{init, push};
+    use super::{accept_error, init, push};
     use gpui_kit::component::notification::Notification;
     use gpui_kit::component::{Theme, WindowExt, button::Button};
     use gpui_kit::test::TestWindowExt;
@@ -111,6 +130,12 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div()
         }
+    }
+    #[test]
+    fn identical_errors_are_suppressed_for_a_short_window() {
+        assert!(accept_error("same error"));
+        assert!(!accept_error("same error"));
+        assert!(accept_error("different error"));
     }
     #[gpui_kit::test]
     fn ordinary_and_undo_toasts_expire_but_progress_remains(cx: &mut TestAppContext) {
