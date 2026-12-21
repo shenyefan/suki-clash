@@ -8,6 +8,7 @@ mod platform;
 mod popup;
 use crate::{core, integration, ui};
 use gpui_kit::*;
+use std::time::Duration;
 
 struct Handle {
     _tray: Entity<Tray>,
@@ -19,6 +20,7 @@ struct Tray {
     popup: Option<(AnyWindowHandle, WeakEntity<popup::Panel>)>,
     menu_attempt: Option<u64>,
     _events: Option<Task<()>>,
+    _retry: Option<Task<()>>,
     _observations: Vec<Subscription>,
 }
 
@@ -41,6 +43,7 @@ pub(crate) fn init(main: AnyWindowHandle, cx: &mut App) {
         popup: None,
         menu_attempt: None,
         _events: None,
+        _retry: None,
         _observations: vec![],
     });
     cx.set_global(Handle {
@@ -157,6 +160,16 @@ impl Tray {
             .update(system, tun, &tooltip, speed.as_deref())
         {
             errors.push(error);
+        }
+        if self.platform.take_retry_required() && self._retry.is_none() {
+            let owner = cx.entity().downgrade();
+            self._retry = Some(cx.spawn(async move |_, cx| {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let _ = owner.update(cx, |tray, cx| {
+                    tray._retry = None;
+                    tray.sync(cx);
+                });
+            }));
         }
         if !errors.is_empty() {
             let error = errors.join("；");

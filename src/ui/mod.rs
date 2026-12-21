@@ -88,6 +88,7 @@ pub(crate) fn icon_button(id: impl Into<ElementId>, icon: IconName, label: &str)
         .small()
         .icon(icon)
         .accessibility_label(label.to_owned())
+        .accessibility_id(format!("icon-button-{label}"))
         .when(!label.starts_with("复制"), |button| {
             button.tooltip(label.to_owned())
         })

@@ -6,25 +6,15 @@ use crate::storage::{AppPaths, DirectoryKind};
 pub(crate) use feed::{Feed, Level, Record, core_record};
 pub(crate) use redact::redact;
 pub(crate) use writer::{install, start};
-/// Record the original cause without changing the error returned to the UI.
-#[track_caller]
+/// Add a readable boundary message without recording an inner log entry.
 pub(crate) fn diagnostic_error<T: std::fmt::Display>(
     message: T,
-    cause: impl std::fmt::Display,
+    _cause: impl std::fmt::Display,
 ) -> T {
-    report(log::Level::Error, message, cause)
+    message
 }
 /// Input or configuration that failed validation is recoverable by the user, so it is a WARNING.
-#[track_caller]
-pub(crate) fn rejected<T: std::fmt::Display>(message: T, cause: impl std::fmt::Display) -> T {
-    report(log::Level::Warn, message, cause)
-}
-#[track_caller]
-fn report<T: std::fmt::Display>(level: log::Level, message: T, cause: impl std::fmt::Display) -> T {
-    record(
-        level,
-        crate::failure::join([message.to_string(), format!("{cause:#}")]),
-    );
+pub(crate) fn rejected<T: std::fmt::Display>(message: T, _cause: impl std::fmt::Display) -> T {
     message
 }
 #[track_caller]
@@ -44,9 +34,7 @@ fn record(level: log::Level, details: impl std::fmt::Display) {
         location.line()
     );
 }
-#[track_caller]
 pub(crate) fn error_message(error: impl std::fmt::Display) -> String {
-    record(log::Level::Error, format_args!("{error:#}"));
     error.to_string()
 }
 pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {

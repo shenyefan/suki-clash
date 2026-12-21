@@ -23,6 +23,14 @@ use gpui_kit::{
     *,
 };
 
+fn display_count(count: usize) -> String {
+    if count > 999 {
+        "999+".into()
+    } else {
+        count.to_string()
+    }
+}
+
 impl LogsPage {
     fn sort_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let delegate = self.table.read(cx).delegate();
@@ -145,8 +153,8 @@ impl Render for LogsPage {
                         .segmented()
                         .with_size(control::STANDARD)
                         .children([
-                            Tab::new().label(format!("内核 {}", counts[0])),
-                            Tab::new().label(format!("程序 {}", counts[1])),
+                            Tab::new().label(format!("内核 {}", display_count(counts[0]))),
+                            Tab::new().label(format!("程序 {}", display_count(counts[1]))),
                         ])
                         .selected_index(self.source)
                         .on_click(cx.listener(|this, ix, w, cx| {
@@ -287,7 +295,11 @@ impl Render for LogsPage {
             .child(
                 ui::workspace_footer()
                     .child(
-                        ui::muted(format!("{count} / {total} 条日志"), cx).text_size(text::CAPTION),
+                        ui::muted(
+                            format!("{} / {} 条日志", display_count(count), display_count(total)),
+                            cx,
+                        )
+                        .text_size(text::CAPTION),
                     )
                     .child(div().flex_1())
                     .child(
