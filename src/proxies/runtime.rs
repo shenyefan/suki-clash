@@ -102,6 +102,7 @@ pub(crate) struct Proxies {
     provider_names: BTreeMap<String, Vec<String>>,
     core_names: BTreeSet<String>,
     pub(crate) measurements: BTreeMap<(String, String), Result<u32, MeasurementError>>,
+    pub(crate) queued: BTreeSet<(String, String)>,
     pub(crate) testing: BTreeSet<(String, String)>,
     pub(crate) batches: BTreeSet<(String, String)>,
 }
@@ -120,6 +121,7 @@ impl Proxies {
             entries: response.proxies,
             order: vec![],
             measurements: BTreeMap::new(),
+            queued: Default::default(),
             testing: Default::default(),
             batches: Default::default(),
             records: Default::default(),
