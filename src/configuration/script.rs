@@ -33,7 +33,7 @@ pub(crate) fn validate(source: &str) -> Result<(), String> {
     context.with(|ctx| {
         ctx.eval::<Function, _>(format!("(function(config,name,__write) {{\n{source}\n}})"))
             .map(|_| ())
-            .map_err(|error| crate::logging::rejected("JavaScript 语法无效".into(), error))
+            .map_err(|_| "JavaScript 语法无效".to_owned())
     })
 }
 #[cfg(test)]
@@ -101,7 +101,7 @@ fn run_with_budget(
                 if (!result || typeof result!=='object' || Array.isArray(result) || typeof result.then==='function') throw new Error('invalid output');
                 return JSON.stringify(result);
             }})"#);
-            let function:Function=ctx.eval(code).map_err(|error| crate::logging::rejected("JavaScript 语法无效", error))?;
+            let function:Function=ctx.eval(code).map_err(|_| "JavaScript 语法无效".to_owned())?;
             let input=ctx.json_parse(input).map_err(|error| crate::logging::rejected("脚本输入无效", error))?;
             let output:String=function.call((input,name,logger)).map_err(|error| crate::logging::rejected("JavaScript 执行异常或超过资源预算", error))?;
             if overflow.get() { return Err("脚本日志超过上限".into()); }
@@ -244,7 +244,10 @@ mod tests {
             assert!(result.is_err(), "{script}");
             assert!(!report.error.unwrap().contains("sensitive"));
         }
-        assert!(validate("function main(").is_err());
+        assert_eq!(
+            validate("function main(").unwrap_err(),
+            "JavaScript 语法无效"
+        );
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let (result, _) = run_cancellable(
             1,

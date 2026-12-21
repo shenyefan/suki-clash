@@ -1,6 +1,7 @@
 //! Native status icon. GPUI owns the popup; no OS menu is attached.
 #[cfg(target_os = "linux")]
 use super::linux::{Icon, Native as TrayIcon};
+use std::error::Error as _;
 use tray_icon::TrayIconEvent;
 #[cfg(not(target_os = "linux"))]
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -18,6 +19,7 @@ pub(super) struct Platform {
     icon_attempt: Attempt<IconState>,
     tooltip_attempt: Attempt<String>,
     title: Option<String>,
+    retry_required: bool,
 }
 impl Platform {
     pub(super) fn new(
@@ -61,6 +63,7 @@ impl Platform {
             icon_attempt: Attempt::default(),
             tooltip_attempt: Attempt::default(),
             title: None,
+            retry_required: false,
         })
     }
     #[cfg(not(target_os = "linux"))]
@@ -86,13 +89,23 @@ impl Platform {
             };
             let result = self.icon.set_icon(Some(image.clone()));
             if let Err(error) = result {
-                errors.push(format!("托盘图标：{error}"));
+                if is_transient_shell_error(&error) {
+                    self.icon_attempt.clear();
+                    self.retry_required = true;
+                } else {
+                    errors.push(format!("托盘图标：{error}"));
+                }
             }
         }
         if self.tooltip_attempt.changed(tooltip.to_owned())
             && let Err(error) = self.icon.set_tooltip(Some(tooltip))
         {
-            errors.push(format!("托盘提示：{error}"));
+            if is_transient_shell_error(&error) {
+                self.tooltip_attempt.clear();
+                self.retry_required = true;
+            } else {
+                errors.push(format!("托盘提示：{error}"));
+            }
         }
         if self.title.as_deref() != speed {
             self.icon.set_title(speed);
@@ -108,6 +121,20 @@ impl Platform {
         self.icon_attempt.clear();
         self.tooltip_attempt.clear();
     }
+    pub(super) fn take_retry_required(&mut self) -> bool {
+        std::mem::take(&mut self.retry_required)
+    }
+}
+
+/// Explorer can briefly reject shell notification updates while the taskbar is
+/// starting or being recreated. tray-icon retries registration internally, so
+/// keep the target retryable and avoid surfacing this transient HRESULT.
+fn is_transient_shell_error(error: &(dyn std::error::Error + 'static)) -> bool {
+    error
+        .source()
+        .and_then(|source| source.downcast_ref::<std::io::Error>())
+        .and_then(std::io::Error::raw_os_error)
+        == Some(-2_147_467_259)
 }
 
 fn default_image(image: &image::RgbaImage, state: IconState) -> image::RgbaImage {
