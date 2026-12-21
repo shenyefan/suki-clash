@@ -240,7 +240,7 @@ mod native {
         use anyhow::Context as _;
         use windows::{
             Win32::{
-                Foundation::VARIANT_BOOL,
+                Foundation::{ERROR_FILE_NOT_FOUND, VARIANT_BOOL},
                 NetworkManagement::WindowsFirewall::{
                     INetFwPolicy2, INetFwRule, NET_FW_ACTION_ALLOW, NET_FW_PROFILE2_ALL,
                     NET_FW_RULE_DIR_IN, NetFwPolicy2, NetFwRule,
@@ -298,7 +298,11 @@ mod native {
                 let application = BSTR::from(dunce::simplified(&core).to_string_lossy().as_ref());
                 let previous = match unsafe { rules.Item(&name) } {
                     Ok(rule) => Some(rule),
-                    Err(error) if error.code() == windows::core::HRESULT::from_win32(2) => None,
+                    Err(error)
+                        if error.code() == windows::core::HRESULT::from(ERROR_FILE_NOT_FOUND) =>
+                    {
+                        None
+                    }
                     Err(error) => return Err(error).context("读取既有防火墙规则"),
                 };
                 let rule: INetFwRule =

@@ -1,6 +1,6 @@
 [package]
 name = "suki-clash"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 
 [dependencies]
@@ -11,7 +11,7 @@ gpui-kit = { version = "1.1.0", features = ["gpui-fast", "tree-sitter-yaml", "tr
 regex = "1.13.2"
 url = "2.5.9"
 percent-encoding = "2.3.2"
-age = { version = "0.13.0", default-features = false, features = ["armor"] }
+age = { version = "0.13.0", features = ["armor"] }
 getrandom = "0.4.3"
 serde_yaml_ng = { version = "0.10.0", default-features = false }
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }

@@ -112,43 +112,54 @@ fn main() {
         let mut options = app::window::options(cx);
         options.show = !silent;
         options.focus = !silent;
-        let main_window = cx
-            .open_window(options, |window, cx| {
-                window.on_window_should_close(cx, |window, cx| {
-                    desktop::close_main(window, cx);
-                    false
-                });
-                let view = cx.new(|cx| app::SukiApp::new(window, cx));
-                *app_entity.borrow_mut() = Some(view.clone());
-                let transparent = cx.theme().background.opacity(opacity::TRANSPARENT);
-                // Root normally paints an opaque component background. Override
-                // only this window surface, keeping menus and dialogs opaque.
-                cx.new(|cx| Root::new(view, window, cx).bg(transparent))
-            })
-            .expect("无法打开 Suki Clash 窗口");
-        if let Some(error) = font_error {
-            let message = format!("无法加载旗帜字体：{error}");
-            log::error!(target: "ui", "{message}");
-            let _ = main_window.update(cx, |_, window, cx| {
-                ui::notifications::push(
-                    window,
-                    component::notification::Notification::error(message),
-                    cx,
-                );
-            });
-        }
         let primary = instance.is_some();
-        if let (Some(instance), Some(app)) = (instance, captured.borrow_mut().take()) {
-            desktop::install(instance, main_window, app, cx);
-        }
-        cx.defer(move |cx| {
-            if primary {
-                tray::init(main_window.into(), cx);
-            }
-            if !silent || !tray::available(cx) {
-                desktop::show_main(main_window.into(), cx);
-            }
+        let opening = cx.open_window(options, move |window, cx| {
+            window.on_window_should_close(cx, |window, cx| {
+                desktop::close_main(window, cx);
+                false
+            });
+            let view = cx.new(|cx| app::SukiApp::new(window, cx));
+            *app_entity.borrow_mut() = Some(view.clone());
+            let transparent = cx.theme().background.opacity(opacity::TRANSPARENT);
+            // Root normally paints an opaque component background. Override
+            // only this window surface, keeping menus and dialogs opaque.
+            cx.new(|cx| Root::new(view, window, cx).bg(transparent))
         });
+        cx.spawn(async move |cx| {
+            let main_window = match opening.await {
+                Ok(handle) => handle,
+                Err(error) => {
+                    log::error!(target: "ui", "无法打开 Suki Clash 窗口：{error}");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
+            cx.update(move |cx| {
+                if let Some(error) = font_error {
+                    let message = format!("无法加载旗帜字体：{error}");
+                    log::error!(target: "ui", "{message}");
+                    let _ = main_window.update(cx, |_, window, cx| {
+                        ui::notifications::push(
+                            window,
+                            component::notification::Notification::error(message),
+                            cx,
+                        );
+                    });
+                }
+                if let (Some(instance), Some(app)) = (instance, captured.borrow_mut().take()) {
+                    desktop::install(instance, main_window, app, cx);
+                }
+                cx.defer(move |cx| {
+                    if primary {
+                        tray::init(main_window.into(), cx);
+                    }
+                    if !silent || !tray::available(cx) {
+                        desktop::show_main(main_window.into(), cx);
+                    }
+                });
+            });
+        })
+        .detach();
         if !primary {
             return;
         }

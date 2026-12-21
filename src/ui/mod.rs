@@ -237,7 +237,7 @@ pub(crate) fn detail_dialog(
                 },
             ))
             .footer(modal_close("关闭"))
-    })
+    });
 }
 
 /// Fit cards to the actual viewport; keep at least two columns without an upper cap.
