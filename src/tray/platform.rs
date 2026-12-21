@@ -1,7 +1,6 @@
 //! Native status icon. GPUI owns the popup; no OS menu is attached.
 #[cfg(target_os = "linux")]
 use super::linux::{Icon, Native as TrayIcon};
-use std::error::Error as _;
 use tray_icon::TrayIconEvent;
 #[cfg(not(target_os = "linux"))]
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -126,9 +125,15 @@ impl Platform {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn is_transient_shell_error(_: &str) -> bool {
+    false
+}
+
 /// Explorer can briefly reject shell notification updates while the taskbar is
 /// starting or being recreated. tray-icon retries registration internally, so
 /// keep the target retryable and avoid surfacing this transient HRESULT.
+#[cfg(not(target_os = "linux"))]
 fn is_transient_shell_error(error: &(dyn std::error::Error + 'static)) -> bool {
     error
         .source()

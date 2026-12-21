@@ -225,26 +225,28 @@ impl Tray {
         let options = placement::anchor(&event, cx)
             .and_then(|anchor| placement::options(anchor, cx).map(|options| (options, anchor)));
         let main = self.main;
-        match options.and_then(|(options, anchor)| {
-            let mut panel = None;
-            let handle = cx
-                .open_window(options, |window, cx| {
-                    window.set_window_title("Suki Clash · 托盘");
-                    let view = cx.new(|cx| popup::Panel::new(main, anchor, window, cx));
-                    panel = Some(view.downgrade());
-                    use gpui_kit::component::ActiveTheme;
-                    let transparent = cx.theme().popover.opacity(ui::theme::opacity::TRANSPARENT);
-                    cx.new(|cx| base::Root::new(view, window, cx).bg(transparent))
-                })
-                .map_err(crate::logging::error_message)?;
-            Ok((handle.into(), panel))
-        }) {
-            Ok((handle, Some(panel))) => self.popup = Some((handle, panel)),
-            Ok(_) => {}
-            Err(error) => {
-                self.error(format!("无法打开托盘菜单：{error}"), cx);
-            }
-        }
+        let (options, anchor) = match options {
+            Ok(value) => value,
+            Err(error) => return self.error(format!("无法打开托盘菜单：{error}"), cx),
+        };
+        let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let panel = captured.clone();
+        let opening = cx.open_window(options, move |window, cx| {
+            window.set_window_title("Suki Clash · 托盘");
+            let view = cx.new(|cx| popup::Panel::new(main, anchor, window, cx));
+            *panel.borrow_mut() = Some(view.downgrade());
+            use gpui_kit::component::ActiveTheme;
+            let transparent = cx.theme().popover.opacity(ui::theme::opacity::TRANSPARENT);
+            cx.new(|cx| base::Root::new(view, window, cx).bg(transparent))
+        });
+        cx.spawn(async move |owner, cx| {
+            let result = opening.await;
+            let _ = owner.update(cx, |this, cx| match result {
+                Ok(handle) => this.popup = captured.take().map(|panel| (handle.into(), panel)),
+                Err(error) => this.error(format!("无法打开托盘菜单：{error}"), cx),
+            });
+        })
+        .detach();
     }
 }
 
