@@ -251,15 +251,14 @@ impl ProxiesPage {
 impl Render for ProxiesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let starting = self.session.read(cx).core().is_starting();
-        if starting && self.groups.is_empty() {
-            return ui::starting_workspace("代理组", cx);
-        }
         let direct = self.session.read(cx).mode() == Some(ProxyMode::Direct);
         let profile = self
             .session
             .read(cx)
             .profile_name()
-            .unwrap_or(if starting {
+            .unwrap_or(if starting && self.groups.is_empty() {
+                ""
+            } else if starting {
                 "启动中"
             } else {
                 "未选择配置"

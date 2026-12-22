@@ -72,6 +72,37 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn startup_keeps_the_dashboard_cards_and_disables_measurement(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (handle, _) = crate::ui::test_window(cx, WindowOptions::default(), |_, cx| {
+            let session = cx.new(|_| {
+                crate::session::Session::fixture(
+                    crate::core::Snapshot::preparing(),
+                    Default::default(),
+                )
+            });
+            cx.new(|cx| Overview::new(session, cx))
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("current-node-test").disabled(), Some(true));
+            for card in [
+                "upload-empty-plot",
+                "download-empty-plot",
+                "overview-ip-details",
+                "hourly-traffic-plot",
+            ] {
+                let bounds = window.find(card).bounds();
+                assert!(
+                    bounds.size.width > px(0.) && bounds.size.height > px(0.),
+                    "{card}"
+                );
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn hourly_card_fits_and_native_scope_and_period_tabs_update_the_view(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);

@@ -32,6 +32,14 @@ fn split_bytes(value: u64) -> (String, &'static str) {
     (format!("{number:.1}"), units[unit])
 }
 impl Overview {
+    fn empty_title(&self, fallback: &'static str, cx: &App) -> &'static str {
+        if self.session.read(cx).core().is_starting() {
+            "启动中"
+        } else {
+            fallback
+        }
+    }
+
     fn empty_plot(id: &'static str, message: &'static str, cx: &App) -> impl IntoElement + Styled {
         let plot = div().id(id);
         #[cfg(test)]
@@ -100,7 +108,7 @@ impl Overview {
                 } else {
                     "download-empty-plot"
                 },
-                "暂无速率记录",
+                self.empty_title("暂无速率记录", cx),
                 cx,
             )
             .into_any_element()
@@ -220,11 +228,16 @@ impl Overview {
                     && runtime.statistics.connections.is_none()
                     && runtime.memory.is_none()
                 {
-                    ui::empty_inline(assets::IconName::Gauge, "暂无运行信息", "", cx)
-                        .flex_1()
-                        .min_h(space::NONE)
-                        .py(space::NONE)
-                        .into_any_element()
+                    ui::empty_inline(
+                        assets::IconName::Gauge,
+                        self.empty_title("暂无运行信息", cx),
+                        "",
+                        cx,
+                    )
+                    .flex_1()
+                    .min_h(space::NONE)
+                    .py(space::NONE)
+                    .into_any_element()
                 } else {
                     h_flex()
                         .gap(space::SECTION)
@@ -374,7 +387,7 @@ impl Overview {
                 view.child(
                     ui::empty_inline(
                         assets::IconName::ChartNoAxesColumn,
-                        "暂无累计流量记录",
+                        self.empty_title("暂无累计流量记录", cx),
                         "",
                         cx,
                     )
@@ -468,11 +481,16 @@ impl Overview {
                 if runtime.history.hours.iter().any(|hour| hour.samples > 0) {
                     plot.into_any_element()
                 } else {
-                    ui::empty_inline(assets::IconName::ChartNoAxesColumn, "暂无流量记录", "", cx)
-                        .size_full()
-                        .min_h(space::NONE)
-                        .py(space::NONE)
-                        .into_any_element()
+                    ui::empty_inline(
+                        assets::IconName::ChartNoAxesColumn,
+                        self.empty_title("暂无流量记录", cx),
+                        "",
+                        cx,
+                    )
+                    .size_full()
+                    .min_h(space::NONE)
+                    .py(space::NONE)
+                    .into_any_element()
                 },
             ))
     }
@@ -522,7 +540,7 @@ impl Overview {
                     .child(if count == 0 {
                         ui::empty_inline(
                             assets::IconName::ChartNoAxesColumn,
-                            "暂无流量记录",
+                            self.empty_title("暂无流量记录", cx),
                             "",
                             cx,
                         )
@@ -648,9 +666,14 @@ impl Overview {
             }
         } else {
             card = card.child(
-                ui::empty_inline(assets::IconName::Globe, "暂无 IP 信息", "", cx)
-                    .flex_1()
-                    .min_h(space::NONE),
+                ui::empty_inline(
+                    assets::IconName::Globe,
+                    self.empty_title("暂无 IP 信息", cx),
+                    "",
+                    cx,
+                )
+                .flex_1()
+                .min_h(space::NONE),
             );
         }
         card.into_any_element()
@@ -660,10 +683,10 @@ impl Overview {
 impl Render for Overview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.session.read(cx);
-        if state.core().is_starting() {
-            return ui::starting_workspace("仪表盘", cx);
-        }
-        let profile = state.profile_name().unwrap_or("未选择配置").to_owned();
+        let profile = state
+            .profile_name()
+            .unwrap_or_else(|| self.empty_title("未选择配置", cx))
+            .to_owned();
         let runtime = state.runtime();
         let profile_id = state.active_profile_id();
         let preferences = state.core().proxy_preferences.profile(profile_id);
