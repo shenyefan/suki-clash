@@ -96,25 +96,22 @@ mod tests {
     #[gpui_kit::test]
     fn large_dataset_renders_only_visible_rows_and_scrolls_to_model_index(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let (window, owner) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(800.), px(600.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| Harness {
-                        scroll: VirtualListScrollHandle::new(),
-                        seen: Default::default(),
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (window, owner) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(800.), px(600.)),
+                ))),
+                ..Default::default()
+            },
+            move |_, cx| {
+                cx.new(|_| Harness {
+                    scroll: VirtualListScrollHandle::new(),
+                    seen: Default::default(),
+                })
+            },
+        );
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);

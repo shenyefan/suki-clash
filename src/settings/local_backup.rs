@@ -316,8 +316,8 @@ mod tests {
             crate::ui::notifications::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, history) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+        let (handle, history) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| {
                 cx.new(|_| History {
                     state: State {
                         entries,
@@ -328,9 +328,7 @@ mod tests {
                     picker: None,
                     scroll: VirtualListScrollHandle::new(),
                 })
-            })
-            .unwrap()
-        });
+            });
         cx.update_window(handle, |_, window, cx| {
             history.update(cx, |this, cx| this.defer(Command::Delete(id), window, cx));
             assert!(history.read(cx).pending.is_some());

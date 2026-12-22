@@ -423,32 +423,29 @@ mod motion_tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(false);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1100.), px(800.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let session = cx.new(|_| Session::default());
-                    cx.new(|cx| {
-                        let page = TrafficPage::new(TrafficKind::Connections, session, window, cx);
-                        page.table.update(cx, |table, cx| {
-                            table.delegate_mut().records =
-                                crate::traffic::model::samples(TrafficKind::Connections);
-                            table.delegate_mut().rebuild();
-                            cx.notify();
-                        });
-                        page
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, _) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1100.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let session = cx.new(|_| Session::default());
+                cx.new(|cx| {
+                    let page = TrafficPage::new(TrafficKind::Connections, session, window, cx);
+                    page.table.update(cx, |table, cx| {
+                        table.delegate_mut().records =
+                            crate::traffic::model::samples(TrafficKind::Connections);
+                        table.delegate_mut().rebuild();
+                        cx.notify();
+                    });
+                    page
+                })
+            },
+        );
         cx.update_window(handle, |_, w, cx| {
             w.render_frame(cx);
             w.click(("record", 1usize), cx);

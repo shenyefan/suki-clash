@@ -1245,9 +1245,8 @@ mod startup_notice_tests {
                     Some("缺少 geoip.dat；启动时自动下载，失败请检查网络。".into());
             });
         });
-        let (window, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (window, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         window
             .update(cx, |_, window, cx| super::attach_window(window, cx))
             .unwrap();
@@ -1296,8 +1295,8 @@ mod settings_sync_tests {
             });
             assert_eq!(crate::integration::read("tun", cx)["StackIndex"], "Mips");
         });
-        let (window, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (window, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(crate::session::Session::new);
                 cx.new(|cx| {
                     crate::settings::SettingsPage::new(
@@ -1307,9 +1306,7 @@ mod settings_sync_tests {
                         cx,
                     )
                 })
-            })
-            .unwrap()
-        });
+            });
         cx.run_until_parked();
         cx.update(|cx| {
             super::controller(cx).update(cx, |controller, cx| {

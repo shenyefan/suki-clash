@@ -195,9 +195,8 @@ mod tests {
             crate::ui::notifications::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         cx.update_window(handle, |_, window, cx| {
             use gpui_kit::component::WindowExt;
             window.open_dialog(cx, |dialog, window, cx| {
@@ -280,9 +279,8 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         cx.update_window(handle, |_, window, cx| {
             checked(
                 State {

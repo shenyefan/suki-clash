@@ -22,13 +22,11 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (window, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (window, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(crate::session::Session::new);
                 cx.new(|cx| ProfilesPage::new(true, session, window, cx))
-            })
-            .unwrap()
-        });
+            });
         for enabled in [true, false, true] {
             let mut document = Document::new(7, super::super::model::DocumentKind::Yaml);
             document.enabled = enabled;
@@ -77,23 +75,20 @@ mod drag_tests {
             crate::ui::configure_theme(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1000.), px(800.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let session = cx.new(crate::session::Session::new);
-                    cx.new(|cx| ProfilesPage::new(true, session, window, cx))
-                },
-            )
-            .unwrap()
-        });
+        let (handle, page) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1000.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let session = cx.new(crate::session::Session::new);
+                cx.new(|cx| ProfilesPage::new(true, session, window, cx))
+            },
+        );
         handle
             .update(cx, |_, window, cx| {
                 page.update(cx, |page, cx| {

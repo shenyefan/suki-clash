@@ -132,21 +132,17 @@ mod motion_tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                        None,
-                        size(px(960.), px(640.)),
-                        cx,
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| Host),
-            )
-            .unwrap()
-        });
+        let (handle, _) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(960.), px(640.)),
+                ))),
+                ..Default::default()
+            },
+            move |_, cx| cx.new(|_| Host),
+        );
         let mut short_height = None;
         for count in [2usize, 30] {
             cx.update_window(handle, |_, window, cx| {
@@ -252,7 +248,7 @@ mod motion_tests {
         cx: &mut TestAppContext,
     ) {
         use gpui_kit::{
-            Styled,
+            InteractiveElement, Styled,
             component::{Theme, ThemeMode},
         };
         use std::{cell::Cell, rc::Rc};
@@ -260,17 +256,19 @@ mod motion_tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             for pending in [false, true] {
                 let confirmations = Rc::new(Cell::new(0));
                 let result = confirmations.clone();
+                let body_focus = cx.update(|cx| cx.focus_handle());
+                let tracked = body_focus.clone();
                 cx.update_window(handle, |_, window, cx| {
                     Theme::change(mode, Some(window), cx);
                     window.open_dialog(cx, move |dialog, window, cx| {
                         let result = result.clone();
+                        let body = tracked.clone();
                         super::modal(
                             dialog,
                             "编辑",
@@ -281,9 +279,10 @@ mod motion_tests {
                         .content(super::modal_content(
                             "footer-body",
                             crate::ui::theme::layout::DIALOG_FORM_HEIGHT,
-                            |_, _| {
-                                Button::new("footer-field")
-                                    .label("内容")
+                            move |_, _| {
+                                div()
+                                    .track_focus(&body)
+                                    .child(Button::new("footer-field").label("内容").w_full())
                                     .w_full()
                                     .into_any_element()
                             },
@@ -318,9 +317,15 @@ mod motion_tests {
                     window.click("dialog-commit", cx);
                     assert_eq!(confirmations.get(), usize::from(!pending));
                     if !pending {
+                        // With focus on the dialog body, Enter belongs to the dialog.
+                        window.focus(&body_focus, cx);
                         window.press("enter", cx);
-                        assert_eq!(confirmations.get(), 2);
                     }
+                })
+                .unwrap();
+                cx.run_until_parked();
+                assert_eq!(confirmations.get(), if pending { 0 } else { 2 });
+                cx.update_window(handle, |_, window, cx| {
                     window.click("dialog-cancel", cx);
                     assert!(!window.has_active_dialog(cx));
                 })
@@ -336,9 +341,8 @@ mod motion_tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(false);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         let focus = cx.update(|cx| cx.focus_handle());
         cx.update_window(handle, |_, window, cx| {
             window.focus(&focus, cx);

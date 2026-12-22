@@ -77,65 +77,56 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            let page = std::rc::Rc::new(std::cell::RefCell::new(None));
-            let captured = page.clone();
-            let handle = gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(960.), px(900.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                move |_, cx| {
-                    let hour = Hour {
-                        all: Bytes {
-                            upload: 100,
-                            download: 200,
-                        },
-                        proxy: Bytes {
-                            upload: 10,
-                            download: 20,
-                        },
-                        samples: 1,
-                    };
-                    let mut runtime = crate::core::Runtime {
-                        history: Snapshot {
-                            available: true,
-                            today: hour,
-                            month: Hour {
-                                all: Bytes {
-                                    upload: 1000,
-                                    download: 2000,
-                                },
-                                ..hour
+        let (handle, page) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(960.), px(900.)),
+                ))),
+                ..Default::default()
+            },
+            move |_, cx| {
+                let hour = Hour {
+                    all: Bytes {
+                        upload: 100,
+                        download: 200,
+                    },
+                    proxy: Bytes {
+                        upload: 10,
+                        download: 20,
+                    },
+                    samples: 1,
+                };
+                let mut runtime = crate::core::Runtime {
+                    history: Snapshot {
+                        available: true,
+                        today: hour,
+                        month: Hour {
+                            all: Bytes {
+                                upload: 1000,
+                                download: 2000,
                             },
-                            hours: [hour; 24],
+                            ..hour
                         },
-                        ..Default::default()
-                    };
-                    let info = runtime.ip_info.get_or_insert_with(Default::default);
-                    info.country = "country".into();
-                    info.city = "city".into();
-                    info.asn_organization = "network".into();
-                    info.organization = "isp".into();
-                    info.timezone = "Asia/Shanghai".into();
-                    info.latitude_microdegrees = Some(31230400);
-                    info.longitude_microdegrees = Some(121473700);
-                    let session =
-                        cx.new(|_| crate::session::Session::fixture(Default::default(), runtime));
-                    let view = cx.new(|cx| Overview::new(session, cx));
-                    *captured.borrow_mut() = Some(view.clone());
-                    view
-                },
-            )
-            .unwrap();
-            let view = page.borrow().clone().unwrap();
-            (handle, view)
-        });
-        cx.update_window(handle.0, |_, window, cx| {
+                        hours: [hour; 24],
+                    },
+                    ..Default::default()
+                };
+                let info = runtime.ip_info.get_or_insert_with(Default::default);
+                info.country = "country".into();
+                info.city = "city".into();
+                info.asn_organization = "network".into();
+                info.organization = "isp".into();
+                info.timezone = "Asia/Shanghai".into();
+                info.latitude_microdegrees = Some(31230400);
+                info.longitude_microdegrees = Some(121473700);
+                let session =
+                    cx.new(|_| crate::session::Session::fixture(Default::default(), runtime));
+                cx.new(|cx| Overview::new(session, cx))
+            },
+        );
+        cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let plot = window.find("hourly-traffic-plot").bounds();
             assert!(plot.size.width > px(0.) && plot.size.height > px(0.));

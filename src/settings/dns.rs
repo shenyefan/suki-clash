@@ -169,23 +169,20 @@ mod synchronization_tests {
             crate::integration::init(service, None, cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1100.), px(800.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let session = cx.new(crate::session::Session::new);
-                    cx.new(|cx| SettingsPage::new(SettingsKind::Dns, session, window, cx))
-                },
-            )
-            .unwrap()
-        });
+        let (handle, page) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1100.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let session = cx.new(crate::session::Session::new);
+                cx.new(|cx| SettingsPage::new(SettingsKind::Dns, session, window, cx))
+            },
+        );
         cx.run_until_parked();
         handle
             .update(cx, |_, window, cx| {
@@ -330,23 +327,20 @@ mod synchronization_tests {
                 "SnifferEnabled",
             ),
         ] {
-            let (window, page) = cx.update(|cx| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            Default::default(),
-                            size(px(1280.), px(900.)),
-                        ))),
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        let session = cx.new(crate::session::Session::new);
-                        cx.new(|cx| SettingsPage::new(kind, session, window, cx))
-                    },
-                )
-                .unwrap()
-            });
+            let (window, page) = crate::ui::test_window(
+                cx,
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Default::default(),
+                        size(px(1280.), px(900.)),
+                    ))),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    let session = cx.new(crate::session::Session::new);
+                    cx.new(|cx| SettingsPage::new(kind, session, window, cx))
+                },
+            );
             cx.run_until_parked();
             window
                 .update(cx, |_, window, cx| {

@@ -757,23 +757,20 @@ mod interaction_tests {
             crate::integration::init(service, None, cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1100.), px(850.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let session = cx.new(|_| Session::default());
-                    cx.new(|cx| ProfilesPage::new(false, session, window, cx))
-                },
-            )
-            .unwrap()
-        });
+        let (handle, page) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1100.), px(850.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let session = cx.new(|_| Session::default());
+                cx.new(|cx| ProfilesPage::new(false, session, window, cx))
+            },
+        );
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -922,8 +919,8 @@ mod interaction_tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(|_| Session::default());
                 cx.new(|cx| {
                     let mut page = ProfilesPage::new(false, session, window, cx);
@@ -934,9 +931,7 @@ mod interaction_tests {
                     page.card_focus.insert(42, cx.focus_handle());
                     page
                 })
-            })
-            .unwrap()
-        });
+            });
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -1014,8 +1009,8 @@ mod interaction_tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (window, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (window, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(|_| Session::default());
                 cx.new(|cx| {
                     let mut page = ProfilesPage::new(false, session, window, cx);
@@ -1030,9 +1025,7 @@ mod interaction_tests {
                         .collect();
                     page
                 })
-            })
-            .unwrap()
-        });
+            });
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);

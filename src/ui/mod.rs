@@ -552,3 +552,18 @@ pub(crate) const RULE_TYPES: &[&str] = &[
     "NOT",
     "MATCH",
 ];
+
+#[cfg(test)]
+pub(crate) fn test_window<V: Render>(
+    cx: &mut gpui_kit::TestAppContext,
+    options: WindowOptions,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> (AnyWindowHandle, Entity<V>) {
+    use futures_util::FutureExt;
+    let opening = cx.update(|cx| gpui_kit::open_window(options, cx, build));
+    cx.run_until_parked();
+    opening
+        .now_or_never()
+        .expect("窗口创建任务仍未完成")
+        .expect("测试窗口创建失败")
+}
