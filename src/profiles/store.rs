@@ -155,6 +155,9 @@ pub(crate) fn load_values(
             doc.with_proxy = get("with-proxy") == "true";
             doc.self_proxy = get("self-proxy") == "true";
             doc.accept_invalid_certs = get("accept-invalid-certs") == "true";
+            if let Some(value) = values.get(&format!("{id}/encryption")) {
+                doc.encryption = serde_json::from_value(value.clone().into()).ok()?;
+            }
             doc.updated_at = get("updated").parse().ok();
             doc.home = get("home");
             doc.usage = if get("usage-source") == "subscription-header" {
@@ -170,9 +173,9 @@ pub(crate) fn load_values(
             } else {
                 None
             };
-            doc
+            Some(doc)
         })
-        .collect();
+        .collect::<Option<Vec<_>>>()?;
     Some((
         documents,
         values.get("active").and_then(|id| id.parse().ok()),
@@ -228,6 +231,15 @@ pub(crate) fn values(documents: &[Document], active: Option<u64>) -> BTreeMap<St
             ("interval", doc.interval.clone()),
             ("timeout", doc.timeout.clone()),
             ("agent", doc.user_agent.clone()),
+            (
+                "encryption",
+                match doc.encryption {
+                    super::model::Encryption::None => "none",
+                    super::model::Encryption::X25519 => "x25519",
+                    super::model::Encryption::Pq => "pq",
+                }
+                .into(),
+            ),
             ("with-proxy", doc.with_proxy.to_string()),
             ("self-proxy", doc.self_proxy.to_string()),
             ("accept-invalid-certs", doc.accept_invalid_certs.to_string()),

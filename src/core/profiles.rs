@@ -122,11 +122,23 @@ impl Actor {
         let mut secrets = BTreeMap::new();
         let mut previous_secrets = BTreeMap::new();
         for document in &mut documents {
-            if document.credentials.changed() {
+            let encryption_changed = old
+                .iter()
+                .find(|doc| doc.id == document.id)
+                .map(|doc| doc.encryption)
+                .unwrap_or_default()
+                != document.encryption;
+            if document.credentials.changed() || encryption_changed {
                 let previous = vault.read(document.id).await?;
                 let resolved = document.credentials.resolve(previous.clone());
                 document.token.clone_from(&resolved.0);
                 document.age_key.clone_from(&resolved.1);
+                if !document.content.is_empty()
+                    && (encryption_changed
+                        || document.credentials.age != crate::profiles::SecretEdit::Keep)
+                {
+                    crate::profiles::remote::identity(document)?;
+                }
                 previous_secrets.insert(document.id, previous);
                 secrets.insert(document.id, resolved);
             }

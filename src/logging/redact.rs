@@ -10,7 +10,7 @@ static CREDENTIALS: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     )
 });
 static AGE_KEYS: LazyLock<Result<Regex, regex::Error>> =
-    LazyLock::new(|| Regex::new(r"AGE-SECRET-KEY-[A-Za-z0-9]+"));
+    LazyLock::new(|| Regex::new(r"(?i)AGE-SECRET-KEY-(?:PQ-)?[A-Z0-9]+"));
 
 pub(crate) fn redact(message: &str) -> String {
     let (Ok(urls), Ok(credentials), Ok(age_keys)) = (&*URLS, &*CREDENTIALS, &*AGE_KEYS) else {
@@ -79,12 +79,13 @@ mod tests {
     #[test]
     fn redacts_explicit_credential_fields_and_age_keys() {
         let message = redact(
-            r#"token=private password="with spaces" {"secret":"secret-value"} authorization=Bearer bearer-value AGE-SECRET-KEY-123ABC status=500"#,
+            r#"token=private password="with spaces" {"secret":"secret-value"} authorization=Bearer bearer-value AGE-SECRET-KEY-123ABC AGE-SECRET-KEY-PQ-1XYZ status=500"#,
         );
         assert!(!message.contains("private"));
         assert!(!message.contains("with spaces"));
         assert!(!message.contains("secret-value"));
         assert!(!message.contains("123ABC"));
+        assert!(!message.contains("1XYZ"));
         assert!(!message.contains("bearer-value"));
         assert!(message.contains("status=500"));
         assert_eq!(

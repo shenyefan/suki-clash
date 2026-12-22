@@ -83,7 +83,7 @@ impl Configuration {
         let recipient = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(state.settings.recipient.clone())
-                .placeholder("Age 接收方公钥")
+                .placeholder("Age PQ 接收方公钥")
         });
         let subscriptions = [&token, &key, &recipient]
             .into_iter()
@@ -179,7 +179,7 @@ impl Configuration {
             if token {
                 "5 秒后清除 GitHub Token"
             } else {
-                "5 秒后清除 Age 私钥"
+                "5 秒后清除 Age PQ 私钥"
             },
             cx,
             move |_, cx| {
@@ -235,23 +235,23 @@ impl Render for Configuration {
                 cx,
             ))
             .child(ui::field_label(
-                "Age 接收方公钥",
+                "Age PQ 接收方公钥",
                 Input::new(&self.recipient)
                     .disabled(self.busy || self.pending.is_some())
                     .w_full()
-                    .aria_label("Age 接收方公钥"),
+                    .aria_label("Age PQ 接收方公钥"),
             ))
             .child(ui::field_label(
                 if self.key_saved {
-                    "Age 私钥 · 已保存"
+                    "Age PQ 私钥 · 已保存"
                 } else {
-                    "Age 私钥"
+                    "Age PQ 私钥"
                 },
                 Input::new(&self.key)
                     .mask_toggle()
                     .disabled(self.busy || self.pending.is_some())
                     .w_full()
-                    .aria_label("Age 私钥")
+                    .aria_label("Age PQ 私钥")
                     .suffix(
                         h_flex()
                             .gap(space::XS)
@@ -265,7 +265,7 @@ impl Render for Configuration {
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {
                                         use age::secrecy::ExposeSecret as _;
-                                        let key = age::x25519::Identity::generate();
+                                        let key = age::pq::Identity::generate();
                                         this.recipient.update(cx, |input, cx| {
                                             input.set_value(key.to_public().to_string(), window, cx)
                                         });
@@ -296,7 +296,7 @@ impl Render for Configuration {
                     ),
             ))
             .child(ui::muted(
-                "未加密备份包含代理配置；请单独保管 Age 私钥。Token、私钥和本机同步设置不入备份",
+                "未加密备份包含代理配置；请单独保管 Age PQ 私钥。Token、私钥和本机同步设置不入备份",
                 cx,
             ))
             .child(
@@ -565,7 +565,7 @@ mod tests {
                 .key
                 .read(cx)
                 .value()
-                .parse::<age::x25519::Identity>()
+                .parse::<age::pq::Identity>()
                 .unwrap();
             assert_eq!(
                 identity.to_public().to_string(),
