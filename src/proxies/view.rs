@@ -132,6 +132,7 @@ impl ProxiesPage {
         let owner = cx.entity();
         let compact = self.compact;
         let available = self.only_available;
+        let starting = self.session.read(cx).core().is_starting();
         Button::new("proxy-display")
             .outline()
             .with_size(control::STANDARD)
@@ -182,6 +183,7 @@ impl ProxiesPage {
                 .separator()
                 .item(
                     ui::actions::menu("刷新代理组")
+                        .disabled(starting)
                         .icon(IconName::RefreshCw)
                         .on_click(|_, window, cx| {
                             crate::core::request(
@@ -219,6 +221,7 @@ impl ProxiesPage {
                     .with_size(control::STANDARD)
                     .icon(IconName::Link)
                     .label("链式代理")
+                    .disabled(self.session.read(cx).core().is_starting())
                     .on_click(cx.listener(|this, _, w, cx| this.edit_chain(w, cx))),
             )
             .child(
@@ -247,12 +250,20 @@ impl ProxiesPage {
 
 impl Render for ProxiesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let starting = self.session.read(cx).core().is_starting();
+        if starting && self.groups.is_empty() {
+            return ui::starting_workspace("代理组", cx);
+        }
         let direct = self.session.read(cx).mode() == Some(ProxyMode::Direct);
         let profile = self
             .session
             .read(cx)
             .profile_name()
-            .unwrap_or("未选择配置")
+            .unwrap_or(if starting {
+                "启动中"
+            } else {
+                "未选择配置"
+            })
             .to_owned();
         let group_count = self
             .groups
@@ -280,7 +291,10 @@ impl Render for ProxiesPage {
                     cx,
                 )),
             )
-            .child(self.toolbar(self.groups.is_empty() || direct, cx))
+            .child(self.toolbar(
+                self.groups.is_empty() || direct || self.session.read(cx).mode().is_none(),
+                cx,
+            ))
             .child(
                 ui::workspace_body()
                     .on_children_prepainted(move |bounds, window, cx| {

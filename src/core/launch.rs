@@ -37,6 +37,40 @@ struct Composition {
 }
 
 impl Launch {
+    pub(super) fn startup_groups(
+        &self,
+    ) -> Result<std::sync::Arc<[crate::proxies::ProxyGroup]>, String> {
+        let config: Value = serde_yaml_ng::from_str(&self.composed)
+            .map_err(|error| crate::logging::rejected("运行配置无效", error))?;
+        let mut providers = std::collections::BTreeMap::new();
+        let directory = self.work_dir.canonicalize().ok();
+        for name in self
+            .client
+            .scopes
+            .values()
+            .flat_map(|scope| &scope.providers)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let provider = &config["proxy-providers"][name.as_str()];
+            if provider["type"].as_str() != Some("inline")
+                && !directory
+                    .as_ref()
+                    .zip(provider["path"].as_str())
+                    .is_some_and(|(root, path)| {
+                        super::runtime_bundle::local_provider_source(root, path).is_ok()
+                    })
+            {
+                continue;
+            }
+            if let Ok(nodes) =
+                crate::proxies::chain_sources::provider_members(provider, &self.work_dir)
+            {
+                providers.insert(name.clone(), nodes);
+            }
+        }
+        Ok(crate::proxies::ProxyGroup::configured(&config, &self.client.scopes, &providers).into())
+    }
+
     pub(super) fn tun_enabled(&self) -> Result<bool, String> {
         let value: Value = serde_yaml_ng::from_str(&self.composed)
             .map_err(|error| crate::logging::rejected("运行配置无效", error))?;

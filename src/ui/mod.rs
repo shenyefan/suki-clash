@@ -325,6 +325,12 @@ pub(crate) fn workspace_toolbar() -> Div {
     h_flex().w_full().flex_shrink_0().gap(space::SM)
 }
 
+pub(crate) fn starting_workspace(title: &str, cx: &App) -> Div {
+    workspace()
+        .child(workspace_header(title, "", cx))
+        .child(workspace_body().child(empty(IconName::Cpu, "启动中", "", cx)))
+}
+
 pub(crate) fn workspace_body() -> Div {
     div().flex_1().min_w(space::NONE).min_h(space::NONE)
 }

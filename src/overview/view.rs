@@ -660,6 +660,9 @@ impl Overview {
 impl Render for Overview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.session.read(cx);
+        if state.core().is_starting() {
+            return ui::starting_workspace("仪表盘", cx);
+        }
         let profile = state.profile_name().unwrap_or("未选择配置").to_owned();
         let runtime = state.runtime();
         let profile_id = state.active_profile_id();

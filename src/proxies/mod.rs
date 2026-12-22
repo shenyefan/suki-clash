@@ -12,7 +12,8 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use model::{ProxyGroup, SortOrder};
+pub(crate) use model::ProxyGroup;
+use model::SortOrder;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct ProxiesPage {
@@ -60,7 +61,9 @@ impl ProxiesPage {
             .and_then(|value| value.parse().ok())
             .unwrap_or(5000);
         let runtime = session.read(cx).runtime();
-        let groups = if session.read(cx).is_running() {
+        let groups = if let Some(groups) = &session.read(cx).core().startup_groups {
+            groups.to_vec()
+        } else if session.read(cx).is_running() {
             ProxyGroup::observed(&runtime.proxies, runtime.mode, delay_timeout)
         } else {
             Vec::new()
@@ -113,79 +116,95 @@ impl ProxiesPage {
                     }
                     this.test_preferences = preferences;
                 }
-                let runtime = session.read(cx).runtime();
-                if session.read(cx).is_running() {
-                    if this.observed.proxies != runtime.proxies
-                        || this.observed.mode != runtime.mode
-                        || this.delay_timeout != delay_timeout
-                        || this.groups.is_empty()
-                    {
-                        let mut groups =
-                            ProxyGroup::observed(&runtime.proxies, runtime.mode, delay_timeout);
-                        for group in &mut groups {
-                            if runtime
-                                .proxies
-                                .batches
-                                .iter()
-                                .any(|(id, _)| *id == group.id())
-                                && let Some(previous) =
-                                    this.groups.iter().find(|old| old.id() == group.id())
-                            {
-                                group.keep_latency_order(previous);
-                            }
-                        }
-                        let old_order = this
-                            .groups
-                            .iter()
-                            .map(|group| group.id())
-                            .collect::<Vec<_>>();
-                        groups.sort_by_key(|group| {
-                            (
-                                this.observed.mode != runtime.mode
-                                    && runtime.mode == Some(crate::session::ProxyMode::Global)
-                                    && group.id() != "GLOBAL",
-                                old_order
-                                    .iter()
-                                    .position(|id| id == &group.id())
-                                    .unwrap_or(usize::MAX),
-                            )
-                        });
-                        let ids = groups.iter().map(ProxyGroup::id).collect::<BTreeSet<_>>();
-                        this.expanded.retain(|id| ids.contains(id));
-                        this.group_filter.retain(|id| ids.contains(id));
-                        for group in &groups {
-                            if !this.group_urls.contains_key(&group.id()) {
-                                let input = this.url_input(&group.id(), window, cx);
-                                this.group_urls.insert(group.id(), input);
-                            }
-                            if !this.groups.iter().any(|old| old.id() == group.id()) {
-                                this.expanded.insert(group.id());
-                                if !this.query.read(cx).value().trim().is_empty() {
-                                    this.search_expanded.insert(group.id());
-                                }
-                            }
-                            for node in group.visible_nodes("", false, SortOrder::Default, false) {
-                                this.card_focus
-                                    .entry((group.id(), node.id()))
-                                    .or_insert_with(|| cx.focus_handle());
-                            }
-                        }
-                        let valid = groups
-                            .iter()
-                            .flat_map(|group| {
-                                group
-                                    .visible_nodes("", false, SortOrder::Default, false)
-                                    .into_iter()
-                                    .map(|node| (group.id(), node.id()))
-                                    .collect::<Vec<_>>()
-                            })
-                            .collect::<BTreeSet<_>>();
-                        this.card_focus.retain(|key, _| valid.contains(key));
-                        this.groups = groups;
-                    }
-                } else if !session.read(cx).is_running() {
+                let state = session.read(cx);
+                let runtime = state.runtime();
+                let next = if state.core().is_starting() {
+                    state
+                        .core()
+                        .startup_groups
+                        .as_ref()
+                        .filter(|groups| !groups.is_empty() && this.groups.is_empty())
+                        .map(|groups| groups.to_vec())
+                } else if !state.is_running() {
                     this.groups.clear();
                     this.card_focus.clear();
+                    None
+                } else if runtime.generation == state.core().generation()
+                    && (runtime.connected || runtime.mode.is_some())
+                    && (this.observed.proxies != runtime.proxies
+                        || this.observed.mode != runtime.mode
+                        || this.delay_timeout != delay_timeout
+                        || this.groups.is_empty())
+                {
+                    Some(ProxyGroup::observed(
+                        &runtime.proxies,
+                        runtime.mode,
+                        delay_timeout,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(mut groups) = next {
+                    for group in &mut groups {
+                        if runtime
+                            .proxies
+                            .batches
+                            .iter()
+                            .any(|(id, _)| *id == group.id())
+                            && let Some(previous) =
+                                this.groups.iter().find(|old| old.id() == group.id())
+                        {
+                            group.keep_latency_order(previous);
+                        }
+                    }
+                    let old_order = this
+                        .groups
+                        .iter()
+                        .map(|group| group.id())
+                        .collect::<Vec<_>>();
+                    groups.sort_by_key(|group| {
+                        (
+                            this.observed.mode != runtime.mode
+                                && runtime.mode == Some(crate::session::ProxyMode::Global)
+                                && group.id() != "GLOBAL",
+                            old_order
+                                .iter()
+                                .position(|id| id == &group.id())
+                                .unwrap_or(usize::MAX),
+                        )
+                    });
+                    let ids = groups.iter().map(ProxyGroup::id).collect::<BTreeSet<_>>();
+                    this.expanded.retain(|id| ids.contains(id));
+                    this.group_filter.retain(|id| ids.contains(id));
+                    for group in &groups {
+                        if !this.group_urls.contains_key(&group.id()) {
+                            let input = this.url_input(&group.id(), window, cx);
+                            this.group_urls.insert(group.id(), input);
+                        }
+                        if !this.groups.iter().any(|old| old.id() == group.id()) {
+                            this.expanded.insert(group.id());
+                            if !this.query.read(cx).value().trim().is_empty() {
+                                this.search_expanded.insert(group.id());
+                            }
+                        }
+                        for node in group.visible_nodes("", false, SortOrder::Default, false) {
+                            this.card_focus
+                                .entry((group.id(), node.id()))
+                                .or_insert_with(|| cx.focus_handle());
+                        }
+                    }
+                    let valid = groups
+                        .iter()
+                        .flat_map(|group| {
+                            group
+                                .visible_nodes("", false, SortOrder::Default, false)
+                                .into_iter()
+                                .map(|node| (group.id(), node.id()))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<BTreeSet<_>>();
+                    this.card_focus.retain(|key, _| valid.contains(key));
+                    this.groups = groups;
                 }
                 this.delay_timeout = delay_timeout;
                 this.observed = runtime;
@@ -397,6 +416,74 @@ mod tests {
     use super::{ProxiesPage, model::ProxyGroup, runtime};
     use crate::session::Session;
     use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+
+    #[gpui_kit::test]
+    fn startup_groups_show_configured_nodes_until_the_first_live_read(cx: &mut TestAppContext) {
+        use gpui_kit::{px, size, test::TestWindowExt};
+        cx.update(gpui_kit::init);
+        let session = cx.update(|cx| {
+            cx.new(|_| Session::fixture(crate::core::Snapshot::preparing(), Default::default()))
+        });
+        let state = session.clone();
+        let window = cx.open_window(size(px(1100.), px(780.)), move |window, cx| {
+            let page = cx.new(|cx| ProxiesPage::new(state, window, cx));
+            gpui_kit::base::Root::new(page, window, cx)
+        });
+        cx.run_until_parked();
+        let config =
+            serde_yaml_ng::from_str("proxy-groups: [{name: g, type: select, proxies: [DIRECT]}]")
+                .unwrap();
+        let mut preparing = crate::core::Snapshot::preparing();
+        preparing.startup_groups =
+            Some(ProxyGroup::configured(&config, &Default::default(), &Default::default()).into());
+        let ready = crate::core::Snapshot::ready_with_providers(
+            crate::core::ProviderKind::Proxies,
+            br#"{"providers":{}}"#,
+        )
+        .unwrap();
+        for snapshot in [preparing, ready.clone()] {
+            cx.update(|cx| {
+                session.update(cx, |session, cx| {
+                    *session = Session::fixture(snapshot, Default::default());
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("node-card-g-configured:6:DIRECT").disabled(),
+                    Some(true)
+                );
+            })
+            .unwrap();
+        }
+        let proxies = runtime::Proxies::parse(br#"{"proxies":{"g":{"name":"g","type":"Selector","all":["DIRECT"],"now":"DIRECT"},"DIRECT":{"name":"DIRECT","type":"Direct"}}}"#, &[]).unwrap();
+        cx.update(|cx| {
+            session.update(cx, |session, cx| {
+                *session = Session::fixture(
+                    ready,
+                    crate::core::Runtime {
+                        connected: true,
+                        mode: Some(runtime::ProxyMode::Rule),
+                        proxies,
+                        ..Default::default()
+                    },
+                );
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("node-card-g-configured:6:DIRECT").is_none());
+            assert_ne!(
+                window.find("node-card-g-c:6:DIRECT:0").disabled(),
+                Some(true)
+            );
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     fn entering_global_mode_prepends_exit_without_losing_group_order_or_filter(

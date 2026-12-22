@@ -148,6 +148,13 @@ impl TrafficPage {
 impl Render for TrafficPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.kind;
+        let title = match kind {
+            TrafficKind::Connections => "连接",
+            TrafficKind::Rules => "规则",
+        };
+        if self.session.read(cx).core().is_starting() {
+            return ui::starting_workspace(title, cx);
+        }
         let delegate = self.table.read(cx).delegate();
         let detail = delegate
             .detail_id
@@ -169,10 +176,6 @@ impl Render for TrafficPage {
                         down + r.numbers.get(3).unwrap_or(&0.),
                     )
                 });
-        let title = match kind {
-            TrafficKind::Connections => "连接",
-            TrafficKind::Rules => "规则",
-        };
         let speed = if kind == TrafficKind::Connections
             && !self.session.read(cx).runtime().connections_live
         {

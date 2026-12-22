@@ -89,6 +89,22 @@ struct ProviderNode {
     source_name: String,
     definition: Value,
 }
+
+pub(crate) fn provider_members(
+    provider: &Value,
+    directory: &Path,
+) -> Result<Vec<(String, String)>, String> {
+    Ok(provider_nodes(provider, directory)?
+        .into_iter()
+        .filter_map(|node| {
+            Some((
+                node.definition["name"].as_str()?.to_owned(),
+                node.definition["type"].as_str()?.to_owned(),
+            ))
+        })
+        .collect())
+}
+
 fn provider_nodes(provider: &Value, directory: &Path) -> Result<Vec<ProviderNode>, String> {
     let nodes = raw_provider_nodes(provider, directory)?;
     let filters = provider

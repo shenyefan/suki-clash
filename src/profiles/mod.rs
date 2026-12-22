@@ -83,7 +83,9 @@ impl ProfilesPage {
                     }
                     this.core_revision = revision;
                     let core = session.read(cx).core().clone();
-                    if !session.read(cx).core_busy() {
+                    if !session.read(cx).core_busy()
+                        || (core.is_starting() && this.documents.is_empty() && !this.saving)
+                    {
                         let completed = this.pending_profile.as_ref().is_some_and(|(id, _)| {
                             core.request_id().is_some_and(|request| request >= *id)
                         });

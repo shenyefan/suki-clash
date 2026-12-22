@@ -390,7 +390,7 @@ fn collect_ssh_private_keys(
     Ok(())
 }
 
-fn local_provider_source(config_root: &Path, raw_path: &str) -> Result<PathBuf> {
+pub(super) fn local_provider_source(config_root: &Path, raw_path: &str) -> Result<PathBuf> {
     let path = Path::new(raw_path);
     let source = if path.is_absolute() {
         path.to_path_buf()
