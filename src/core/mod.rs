@@ -139,6 +139,7 @@ pub(crate) struct Snapshot {
     recovery: Option<Recovery>,
     notice: Option<String>,
     profile: Option<crate::configuration::ProfileIdentity>,
+    pub(crate) startup_groups: Option<std::sync::Arc<[crate::proxies::ProxyGroup]>>,
     preferences: Option<Preferences>,
     settings: std::collections::BTreeMap<String, crate::storage::Values>,
     versions: Vec<String>,
@@ -161,6 +162,13 @@ pub(crate) struct Snapshot {
     system_proxy: crate::system_proxy::Observation,
 }
 impl Snapshot {
+    pub(crate) fn preparing() -> Self {
+        Self {
+            phase: Phase::Preparing,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn uwp_apps(&self) -> &[suki_service::windows_network::UwpApp] {
         &self.uwp_apps
     }
@@ -246,12 +254,11 @@ impl Snapshot {
     pub(crate) fn operation_committed(&self) -> bool {
         self.operation_committed
     }
+    pub(crate) fn is_starting(&self) -> bool {
+        matches!(self.phase, Phase::Preparing | Phase::Starting)
+    }
     pub(crate) fn is_busy(&self) -> bool {
-        self.operation_active
-            || matches!(
-                self.phase,
-                Phase::Preparing | Phase::Starting | Phase::Stopping
-            )
+        self.operation_active || self.is_starting() || self.phase == Phase::Stopping
     }
     pub(crate) fn has_process(&self) -> bool {
         self.pid.is_some()

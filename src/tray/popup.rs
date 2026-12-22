@@ -2,7 +2,7 @@
 use super::menu::{self, Page, Row, Target};
 use crate::{
     core, integration,
-    ui::theme::{layout, space, stroke, text},
+    ui::theme::{layout, opacity, space, stroke, text},
 };
 use gpui_kit::{
     assets::IconName,
@@ -58,6 +58,7 @@ impl ListDelegate for Delegate {
             })
             .child(
                 h_flex()
+                    .when(!row.enabled, |line| line.opacity(opacity::DISABLED))
                     .w_full()
                     .min_w_0()
                     .gap_2()

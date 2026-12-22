@@ -296,6 +296,7 @@ impl ProxiesPage {
             .any(|(name, _)| name == &group.name);
         let reset_group = group.name.clone();
         let url_group = group.name.clone();
+        let pending = self.session.read(cx).mode().is_none();
         let actions = h_flex()
             .id(SharedString::from(format!(
                 "proxy-group-actions-{}",
@@ -309,6 +310,7 @@ impl ProxiesPage {
                     IconName::LocateFixed,
                     "定位当前节点",
                 )
+                .disabled(pending)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.locate_group(&locate_group, window, cx)
                 })),
@@ -319,6 +321,7 @@ impl ProxiesPage {
                     IconName::Gauge,
                     "测试代理组延迟",
                 )
+                .disabled(pending)
                 .loading(testing)
                 .on_click(move |_, window, cx| {
                     crate::core::test_delay(
@@ -362,6 +365,7 @@ impl ProxiesPage {
                     IconName::Link,
                     "编辑测速地址",
                 )
+                .disabled(pending)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.edit_test_url(url_group.clone(), window, cx)
                 })),

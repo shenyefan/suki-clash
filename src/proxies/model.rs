@@ -60,7 +60,7 @@ impl Filter {
         self.text.error.is_none() && self.text.matches(&node.name)
     }
 }
-#[derive(Clone)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Node {
     id: String,
     name: String,
@@ -172,7 +172,7 @@ impl Node {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum GroupKind {
     Select,
@@ -196,7 +196,8 @@ impl GroupKind {
     }
 }
 
-pub(super) struct ProxyGroup {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProxyGroup {
     id: String,
     name: String,
     kind: GroupKind,
@@ -204,6 +205,102 @@ pub(super) struct ProxyGroup {
 }
 
 impl ProxyGroup {
+    /// Only configuration facts are available before Mihomo reports live identities.
+    pub(crate) fn configured(
+        config: &serde_yaml_ng::Value,
+        scopes: &std::collections::BTreeMap<String, super::runtime::GroupScope>,
+        providers: &std::collections::BTreeMap<String, Vec<(String, String)>>,
+    ) -> Vec<Self> {
+        use serde_yaml_ng::Value;
+        let proxies = config["proxies"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(|node| Some((node["name"].as_str()?, node["type"].as_str()?)))
+            .collect::<Vec<_>>();
+        let protocols = proxies
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        config["proxy-groups"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(|group| {
+                let name = group["name"].as_str()?;
+                if group["hidden"].as_bool() == Some(true) || name == "GLOBAL" {
+                    return None;
+                }
+                let kind = serde_yaml_ng::from_value(group["type"].clone()).ok()?;
+                let mut nodes = Vec::new();
+                let mut add = |name: &str, protocol: &str| {
+                    nodes.push(Node {
+                        id: format!("configured:{}:{name}", name.len()),
+                        name: name.to_owned(),
+                        protocol: protocol.to_owned(),
+                        ..Default::default()
+                    });
+                };
+                let mut seen = std::collections::BTreeSet::new();
+                for member in group["proxies"]
+                    .as_sequence()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if seen.insert(member) {
+                        add(member, protocols.get(member).copied().unwrap_or_default());
+                    }
+                }
+                if let Some(scope) = scopes.get(name) {
+                    let include = ["include-all", "include-all-proxies"]
+                        .iter()
+                        .any(|key| group[*key].as_bool() == Some(true));
+                    let filter = group["filter"].as_str().unwrap_or("").replace('`', "|");
+                    let exclude = group["exclude-filter"]
+                        .as_str()
+                        .unwrap_or("")
+                        .replace('`', "|");
+                    if (include || !scope.providers.is_empty())
+                        && let (Ok(filter), Ok(exclusion)) =
+                            (regex::Regex::new(&filter), regex::Regex::new(&exclude))
+                    {
+                        let dynamic = proxies
+                            .iter()
+                            .copied()
+                            .take(if include { proxies.len() } else { 0 })
+                            .chain(
+                                scope
+                                    .providers
+                                    .iter()
+                                    .filter_map(|id| providers.get(id))
+                                    .flatten()
+                                    .map(|(node, protocol)| (node.as_str(), protocol.as_str())),
+                            );
+                        for (member, protocol) in dynamic {
+                            if filter.is_match(member)
+                                && (exclude.is_empty() || !exclusion.is_match(member))
+                                && !scope
+                                    .exclude_types
+                                    .iter()
+                                    .any(|ty| ty.eq_ignore_ascii_case(protocol))
+                                && seen.insert(member)
+                            {
+                                add(member, protocol);
+                            }
+                        }
+                    }
+                }
+                (!nodes.is_empty()).then(|| Self {
+                    id: name.into(),
+                    name: name.into(),
+                    kind,
+                    nodes,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn observed(
         proxies: &crate::proxies::runtime::Proxies,
         mode: Option<crate::session::ProxyMode>,

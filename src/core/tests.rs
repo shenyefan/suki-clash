@@ -540,6 +540,66 @@ async fn override_credentials_and_partial_delete_use_the_same_commit_contract() 
 
 #[cfg(unix)]
 #[tokio::test]
+async fn startup_waits_for_the_local_listener_before_publishing_monitor_target() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (_root, paths) = fixture(Some(SLEEPING_CORE));
+    let address = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    core_settings(&paths, address.port());
+    let launch = Launch::prepare(&paths).await.unwrap();
+    let yaml: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&launch.yaml().await.unwrap()).unwrap();
+    let listener =
+        tokio::net::UnixListener::bind(yaml["external-controller-unix"].as_str().unwrap()).unwrap();
+    let config = serde_json::to_string(&yaml).unwrap();
+    let mut owner = actor(paths);
+    let monitor = owner.monitor.subscribe();
+    let (retry, retried) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let mut versions = 0;
+        let mut retry = Some(retry);
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let count = stream.read(&mut request).await.unwrap();
+            let body = if request[..count].starts_with(b"GET /version ") {
+                versions += 1;
+                if versions == 2 {
+                    retry.take().unwrap().send(()).unwrap();
+                }
+                r#"{"version":"delayed"}"#
+            } else {
+                &config
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    let mut start = Box::pin(owner.restore_running(launch));
+    tokio::select! {
+        result = &mut start => panic!("启动在端口可用前结束：{result:?}"),
+        result = retried => result.unwrap(),
+    }
+    assert!(monitor.borrow().is_none());
+    let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+    start.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(owner.snapshot.phase(), Phase::Ready);
+    assert!(owner.monitor.borrow().is_some());
+    server.abort();
+    owner.stop().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn restored_core_is_ready_before_proxy_recovery_and_reports_its_independent_failure() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let (_root, paths) = fixture(Some(SLEEPING_CORE));

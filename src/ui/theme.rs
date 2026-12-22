@@ -160,6 +160,7 @@ pub(crate) mod stroke {
 
 pub(crate) mod opacity {
     pub(crate) const TRAY: f32 = 0.96;
+    pub(crate) const DISABLED: f32 = 0.5;
     pub(crate) const TRANSPARENT: f32 = 0.;
     pub(crate) const PREFERENCES_DARK: f32 = 0.72;
     pub(crate) const PREFERENCES_LIGHT: f32 = 0.72;

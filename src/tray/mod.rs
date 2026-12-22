@@ -100,21 +100,25 @@ impl Tray {
             .profile()
             .map(|profile| profile.name())
             .unwrap_or("未选择");
-        let tooltip = format!(
-            "Suki Clash {}\n系统代理：{}\n虚拟网卡：{}\n出站模式：{}\n订阅：{profile}",
-            env!("CARGO_PKG_VERSION"),
-            match state.snapshot().system_proxy().enabled() {
-                Some(true) => "开启",
-                Some(false) => "关闭",
-                None => "待确认",
-            },
-            match state.snapshot().tun() {
-                Some(true) => "开启",
-                Some(false) => "关闭",
-                None => "待确认",
-            },
-            model::mode_label(runtime.connected.then_some(runtime.mode).flatten())
-        );
+        let tooltip = if state.snapshot().is_starting() {
+            format!("Suki Clash {}\n内核：启动中", env!("CARGO_PKG_VERSION"))
+        } else {
+            format!(
+                "Suki Clash {}\n系统代理：{}\n虚拟网卡：{}\n出站模式：{}\n订阅：{profile}",
+                env!("CARGO_PKG_VERSION"),
+                match state.snapshot().system_proxy().enabled() {
+                    Some(true) => "开启",
+                    Some(false) => "关闭",
+                    None => "待确认",
+                },
+                match state.snapshot().tun() {
+                    Some(true) => "开启",
+                    Some(false) => "关闭",
+                    None => "待确认",
+                },
+                model::mode_label(runtime.connected.then_some(runtime.mode).flatten())
+            )
+        };
         let context = menu::context_revision(
             state.snapshot(),
             state.is_busy(),

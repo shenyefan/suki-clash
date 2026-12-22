@@ -237,7 +237,7 @@ pub(crate) fn attach_window(window: &Window, cx: &mut App) {
 #[cfg(not(test))]
 pub(crate) fn init(paths: AppPaths, logs: crate::logging::Feed, cx: &mut App) {
     let (service, snapshot) = match Service::start_with_logs(paths, logs) {
-        Ok(service) => (Some(service), Snapshot::default()),
+        Ok(service) => (Some(service), Snapshot::preparing()),
         Err(error) => (
             None,
             Snapshot {

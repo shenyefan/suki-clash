@@ -527,6 +527,9 @@ impl Actor {
         }
         self.snapshot.revision = self.snapshot.revision.saturating_add(1);
         self.snapshot.phase = phase;
+        if phase != Phase::Starting {
+            self.snapshot.startup_groups = None;
+        }
         self.snapshot.reconnecting = phase == Phase::Ready
             && (self.service_disconnect.is_some() || self.core_disconnect.is_some());
         if phase == Phase::Failed {
@@ -924,7 +927,7 @@ impl Actor {
                         _ = shutdown.changed() => Err("应用退出，内核操作已取消".to_owned()),
                         result = operation => result,
                     }};
-                    let sync_proxy=matches!(&request.command,Command::Start|Command::Restart|Command::Activate(_)|Command::Settings{kind:crate::preferences::SettingsKind::Core,..}|Command::Install(_));
+                    let sync_proxy=matches!(&request.command,Command::Settings{kind:crate::preferences::SettingsKind::Core,..});
                     let result = match result {
                         Ok(()) if sync_proxy => self.sync_system_proxy().await,
                         Ok(())=>Ok(()),
@@ -2020,12 +2023,12 @@ impl Actor {
             Ok(()) => {
                 self.upgrade_previous = None;
                 self.staging = None;
-                self.completed(format!(
+                self.snapshot.information = Some(format!(
                     "{} 内核已安装并运行：{}",
                     selection.label(),
                     asset.version
                 ));
-                Ok(())
+                self.finish_start().await
             }
             Err(cause) => {
                 if let Err(error) = self.stop_owned().await {
@@ -2222,8 +2225,16 @@ impl Actor {
         self.start_prepared(launch)
             .await
             .map_err(|error| format!("原内核恢复启动失败：{error}"))?;
+        self.finish_start().await
+    }
+
+    async fn finish_start(&mut self) -> Result<(), String> {
+        // The proxy owner needs a verified core. Publish to the UI and start
+        // runtime monitoring only once proxy reconciliation has finished.
+        self.snapshot.phase = Phase::Ready;
+        let result = self.sync_system_proxy().await;
         self.publish(Phase::Ready, None);
-        self.sync_system_proxy().await
+        result
     }
 
     async fn platform_action(&mut self, action: super::privileged::Action) -> Result<(), String> {
@@ -2343,15 +2354,12 @@ impl Actor {
             }
             return Err(crate::failure::join(&errors));
         }
-        self.publish(
-            if self.running.is_some() {
-                Phase::Ready
-            } else {
-                Phase::Stopped
-            },
-            None,
-        );
-        self.sync_system_proxy().await
+        if self.running.is_some() {
+            self.finish_start().await
+        } else {
+            self.publish(Phase::Stopped, None);
+            Ok(())
+        }
     }
     async fn configure(&mut self, desired: super::Preferences) -> Result<(), String> {
         let previous = super::Preferences::load(&self.paths)?;
@@ -2588,9 +2596,8 @@ impl Actor {
         match result {
             Ok(()) => {
                 log::debug!("配置选择已提交");
-                self.publish(Phase::Ready, None);
                 let proxy_started = Instant::now();
-                let proxy = self.sync_system_proxy().await;
+                let proxy = self.finish_start().await;
                 log::debug!(
                     "内核替换后系统代理协调结束，耗时 {} ms，成功 {}",
                     proxy_started.elapsed().as_millis(),
@@ -2650,6 +2657,8 @@ impl Actor {
             launch.is_ok()
         );
         let launch = launch?;
+        self.snapshot.startup_groups = Some(launch.startup_groups()?);
+        self.publish(Phase::Starting, None);
         #[cfg(not(test))]
         let launch = {
             let mut launch = launch;
@@ -2741,16 +2750,7 @@ impl Actor {
             startup_started.elapsed().as_millis(),
             started.is_ok()
         );
-        started?;
-        let proxy_started = Instant::now();
-        let result = self.sync_system_proxy().await;
-        log::debug!(
-            "启动系统代理协调结束，耗时 {} ms，启动累计耗时 {} ms，成功 {}",
-            proxy_started.elapsed().as_millis(),
-            startup_started.elapsed().as_millis(),
-            result.is_ok()
-        );
-        result
+        started
     }
 
     fn reconcile_autostart(paths: &AppPaths) -> Result<bool, String> {
@@ -2808,6 +2808,9 @@ impl Actor {
             .generation
             .checked_add(1)
             .ok_or("内核代次已耗尽")?;
+        if self.snapshot.startup_groups.is_none() {
+            self.snapshot.startup_groups = Some(launch.startup_groups()?);
+        }
         self.publish(Phase::Starting, None);
         let limits = super::Preferences::load(&self.paths)?.log_limits();
         let (child, pipe_suppressed, output, log_settings, lifetime, execution) = if launch
@@ -2992,6 +2995,23 @@ impl Actor {
                 .composed,
         )
         .map_err(|error| crate::logging::diagnostic_error("无法读取候选监听设置", error))?;
+        // /configs may report the intended port before the local listener accepts connections.
+        let local_port = ["mixed-port", "port"]
+            .into_iter()
+            .filter_map(|key| {
+                expected
+                    .get(key)?
+                    .as_u64()
+                    .and_then(|value| u16::try_from(value).ok())
+            })
+            .find(|port| *port != 0)
+            .filter(|_| {
+                expected["allow-lan"].as_bool() != Some(true)
+                    || matches!(
+                        expected["bind-address"].as_str(),
+                        None | Some("*" | "0.0.0.0" | "127.0.0.1")
+                    )
+            });
         let mut last_error = None;
         let ready = tokio::time::timeout(budget, async {
             loop {
@@ -3018,7 +3038,15 @@ impl Actor {
                 if let Ok(version) = running.launch.client.version().await {
                     let configured = async {
                         running.launch.client.verify_listeners(&expected).await?;
-                        running.launch.client.verify_tun(&expected).await
+                        let tun = running.launch.client.verify_tun(&expected).await?;
+                        if let Some(port) = local_port {
+                            tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+                                .await
+                                .map_err(|error| {
+                                    format!("本地代理端口 {port} 尚未就绪：{error}")
+                                })?;
+                        }
+                        Ok::<_, String>(tun)
                     }
                     .await;
                     match configured {

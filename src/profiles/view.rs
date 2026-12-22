@@ -25,6 +25,7 @@ use gpui_kit::{
 impl ProfilesPage {
     fn card(&self, document: &Document, cx: &mut Context<Self>) -> AnyElement {
         let id = document.id;
+        let starting = self.session.read(cx).core().is_starting();
         let active = !self.overrides && self.session.read(cx).active_profile_id() == Some(id);
         let owner = cx.entity();
         let js = document.kind == DocumentKind::JavaScript;
@@ -105,6 +106,7 @@ impl ProfilesPage {
                 "订阅操作"
             },
         )
+        .disabled(starting)
         .dropdown_menu(build_menu.clone());
         let source = if document.is_remote() {
             url::Url::parse(&document.url)
@@ -132,10 +134,10 @@ impl ProfilesPage {
         let focus = self.card_focus[&id].clone();
         let draggable = !self.saving && !self.session.read(cx).core_busy();
         let drag_owner = cx.entity();
-        div()
+        let card = div()
             .id(("profile-card-drag", id))
             .when(overrides, |card| card.relative())
-            .when(!overrides || draggable, |card| {
+            .when(draggable, |card| {
                 card.on_drag(
                     super::organize::DocumentDrag {
                         id,
@@ -201,7 +203,7 @@ impl ProfilesPage {
                     .h_auto()
                     .w_full()
                     .track_focus(&focus)
-                    .disabled(self.saving)
+                    .disabled(self.saving || starting)
                     .accessibility_label(format!(
                         "{}{}",
                         document.name,
@@ -288,6 +290,7 @@ impl ProfilesPage {
                                                     "更新订阅"
                                                 },
                                             )
+                                            .disabled(starting)
                                             .on_click(
                                                 cx.listener(move |this, _, w, cx| {
                                                     cx.stop_propagation();
@@ -442,15 +445,19 @@ impl ProfilesPage {
                     };
                     card.child(indicator)
                 },
-            )
-            .context_menu(build_menu)
-            .into_any_element()
+            );
+        if starting {
+            card.into_any_element()
+        } else {
+            card.context_menu(build_menu).into_any_element()
+        }
     }
 
     pub(super) fn import_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let owner = cx.entity();
         let overrides = self.overrides;
         DropdownButton::new("import-subscription")
+            .disabled(self.session.read(cx).core().is_starting())
             .outline()
             .with_size(control::STANDARD)
             .menu_accessibility_label("更多导入方式")
@@ -507,6 +514,10 @@ impl ProfilesPage {
 impl Render for ProfilesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.documents.len();
+        let starting = self.session.read(cx).core().is_starting();
+        if count == 0 && starting && !self.overrides {
+            return ui::starting_workspace("订阅", cx);
+        }
         let columns = usize::from(self.columns.max(1));
         let height = (profile::MIN_HEIGHT + profile::GAP).to_pixels(window.rem_size());
         let cards = ui::virtual_rows::rows(
@@ -532,18 +543,28 @@ impl Render for ProfilesPage {
                     .into_any_element()
             },
         );
-        let current = self
-            .session
-            .read(cx)
-            .profile_name()
-            .unwrap_or("—")
-            .to_owned();
+        let current = if starting {
+            self.documents
+                .iter()
+                .find(|doc| Some(doc.id) == self.desired_profile)
+                .map(|doc| format!("已选择 · {}", doc.name))
+                .unwrap_or_default()
+        } else {
+            format!(
+                "当前配置 · {}",
+                self.session.read(cx).profile_name().unwrap_or("—")
+            )
+        };
         let owner = cx.weak_entity();
         let current_columns = self.columns;
         ui::workspace()
             .child(ui::workspace_header(
                 if self.overrides { "覆写" } else { "订阅" },
-                "",
+                if starting && !self.overrides {
+                    "启动中"
+                } else {
+                    ""
+                },
                 cx,
             ))
             .child(
@@ -572,6 +593,7 @@ impl Render for ProfilesPage {
                             .when(!self.batch, |row| {
                                 row.child(
                                     Button::new("profile-batch")
+                                        .disabled(starting)
                                         .icon(IconName::ListChecks)
                                         .outline()
                                         .with_size(control::STANDARD)
@@ -585,6 +607,7 @@ impl Render for ProfilesPage {
                             })
                             .child(
                                 Button::new("update-or-apply")
+                                    .disabled(starting)
                                     .outline()
                                     .with_size(control::STANDARD)
                                     .icon(IconName::RefreshCw)
@@ -707,9 +730,7 @@ impl Render for ProfilesPage {
                     .child(ui::muted(format!("{count} 项配置"), cx).text_size(text::CAPTION))
                     .child(div().flex_1())
                     .when(!self.overrides, |row| {
-                        row.child(
-                            ui::muted(format!("当前配置 · {current}"), cx).text_size(text::CAPTION),
-                        )
+                        row.child(ui::muted(current, cx).text_size(text::CAPTION))
                     })
                     .when(self.batch, |row| {
                         row.child(

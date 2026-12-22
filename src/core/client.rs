@@ -23,7 +23,7 @@ pub(super) struct Client {
     endpoint: Endpoint,
     // Deliberately no Debug implementation: authentication never enters diagnostics.
     secret: String,
-    scopes: std::collections::BTreeMap<String, crate::proxies::runtime::GroupScope>,
+    pub(super) scopes: std::collections::BTreeMap<String, crate::proxies::runtime::GroupScope>,
 }
 
 #[derive(Deserialize)]

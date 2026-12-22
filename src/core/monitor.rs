@@ -239,9 +239,6 @@ pub(super) async fn run(
             connection_error = None;
             traffic_error = None;
             runtime = Runtime {
-                latency: runtime.latency,
-                external_ip: runtime.external_ip.clone(),
-                ip_info: runtime.ip_info.clone(),
                 history: history.snapshot(chrono::Local::now()),
                 history_error: history.error(),
                 statistics: Summary {

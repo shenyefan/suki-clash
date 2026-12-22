@@ -43,6 +43,7 @@ pub(super) fn revision(runtime: &core::Runtime, settings: &Values, revision: u64
 /// Menu identity tracks visible facts, not unrelated lifecycle publication counters.
 pub(super) fn context_revision(snapshot: &core::Snapshot, busy: bool, profiles: &Values) -> u64 {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
+    snapshot.is_starting().hash(&mut hash);
     (snapshot.phase() == core::Phase::Ready).hash(&mut hash);
     snapshot.system_proxy().enabled().hash(&mut hash);
     snapshot.tun().hash(&mut hash);
@@ -128,6 +129,7 @@ pub(super) fn rows(
     settings: &Values,
     cx: &App,
 ) -> Vec<Row> {
+    let starting = snapshot.is_starting();
     let ready = snapshot.phase() == core::Phase::Ready && runtime.connected;
     let mut rows = Vec::new();
     let inline_modes = settings.get("TrayInlineModes").is_some_and(|v| v == "true");
@@ -148,7 +150,7 @@ pub(super) fn rows(
                 ready && !busy,
                 Command::Mode(mode),
             );
-            row.checked = runtime.mode == Some(mode) && runtime.connected;
+            row.checked = ready && runtime.mode == Some(mode);
             rows.push(row);
         }
     } else if *page == Page::Root {
@@ -163,7 +165,10 @@ pub(super) fn rows(
             !busy,
             Page::Modes,
         );
-        row.detail = model::mode_label(runtime.connected.then_some(runtime.mode).flatten()).into();
+        if !starting {
+            row.detail =
+                model::mode_label(runtime.connected.then_some(runtime.mode).flatten()).into();
+        }
         rows.push(row);
     }
     if *page == Page::Groups && ready {
@@ -191,7 +196,7 @@ pub(super) fn rows(
         profiles.detail = snapshot
             .profile()
             .map(|p| p.name())
-            .unwrap_or("未选择")
+            .unwrap_or(if starting { "" } else { "未选择" })
             .into();
         rows.push(profiles);
         rows.push(Row::page(
@@ -294,13 +299,13 @@ pub(super) fn rows(
                 Command::SystemProxy,
             );
             proxy.checked = system == Some(true);
-            if system.is_none() {
+            if !starting && system.is_none() {
                 proxy.detail = "待确认".into();
             }
             rows.push(proxy);
             let mut tun = Row::action("tun", "虚拟网卡", IconName::Network, !busy, Command::Tun);
             tun.checked = snapshot.tun() == Some(true);
-            if snapshot.tun().is_none() {
+            if !starting && snapshot.tun().is_none() {
                 tun.detail = "待确认".into();
             }
             rows.push(tun);
@@ -308,7 +313,7 @@ pub(super) fn rows(
                 "environment",
                 "复制终端代理命令",
                 IconName::Copy,
-                true,
+                !starting,
                 Command::CopyEnvironment,
             ));
             rows.push(Row::page(
@@ -341,6 +346,36 @@ pub(super) fn rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[gpui_kit::test]
+    fn startup_menu_keeps_layout_and_disables_runtime_actions(cx: &mut gpui_kit::TestAppContext) {
+        let snapshot = core::Snapshot::preparing();
+        let runtime = core::Runtime::default();
+        for inline in [true, false] {
+            let settings = Values::from([("TrayInlineModes".into(), inline.to_string())]);
+            let menu = cx.update(|cx| {
+                rows(
+                    &Page::Root,
+                    &runtime,
+                    &snapshot,
+                    snapshot.is_busy(),
+                    &settings,
+                    cx,
+                )
+            });
+            assert_eq!(menu.iter().any(|row| row.id == "modes"), !inline);
+            assert!(menu.iter().all(|row| row.detail.is_empty()));
+            assert!(
+                menu.iter()
+                    .filter(|row| row.id.starts_with("mode")
+                        || matches!(
+                            row.id.as_str(),
+                            "system-proxy" | "tun" | "environment" | "profiles" | "groups"
+                        ))
+                    .all(|row| !row.enabled)
+            );
+        }
+    }
+
     #[test]
     fn menu_revision_ignores_traffic_but_tracks_runtime_identity() {
         let mut runtime = core::Runtime::default();
