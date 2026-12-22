@@ -4,6 +4,12 @@
 
 2026-11-09 状态整理：用户确认此前列出的实机验收部分均已完成；历史文档中的待验收措辞只对应当时检查。已实现能力、明确设计差异、暂缓／待决定及具体限制统一见 [CV 功能对照](reference/cv/cv-gap-checklist.md)，不再把旧修复快照作为当前待办。
 
+## 常用入口
+
+- [下载安装与开发运行](../README.md#下载与使用)
+- [本地打包与四个平台目标](build/distribution.md#本地打包) · [GitHub Actions 和发布草稿](build/distribution.md#自动打包与发布)
+- [仪表盘采集与出口检测](features/runtime/dashboard-data.md#启动与刷新) · [订阅加密](features/profiles/profiles.md) · [备份与恢复](features/backup/gist-backup.md)
+
 ## 目录用途
 
 | 目录 | 内容 |

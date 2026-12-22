@@ -70,6 +70,6 @@ macOS系统DNS闭环现使用Mihomo v1.19.33／sing-tun0.4.28的原生临时reso
 
 主程序统一从自身可执行文件同目录取得服务程序；macOS `.app/Contents/MacOS` 和 Linux AppImage 包内资源定位继续使用实际二进制目录。服务目录与应用登录自启动仍是不同所有者，不把安装服务改成打开 GUI 自启动。
 
-本次不改 IPC revision 9、服务名、数据格式或归属，不提供旧工具入口、旧格式兼容或迁移。原独立工具源码转为内部维护模块，未维护第二套执行逻辑；未使用的旧 NSIS 服务安装资源已删除，应用交付继续由 Velopack 负责。
+当前服务使用 IPC revision 10，客户端和服务端要求对方至少支持该版本。安装、更新和移除由同一个服务程序提供。Windows 安装版通过 Inno Setup 管理系统服务，其他分发方式见[服务更新](../../build/distribution.md#服务更新)。
 
 开发构建：`cargo build --locked --manifest-path platform-service/Cargo.toml --features standalone --bin suki-clash-service`。此命令只构建，不安装服务。2026-11-05 的隔离检查覆盖服务命令分流、错误参数及只暂存两个应用可执行文件；未执行真实提权安装／修复／卸载。
