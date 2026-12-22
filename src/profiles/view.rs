@@ -515,9 +515,6 @@ impl Render for ProfilesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.documents.len();
         let starting = self.session.read(cx).core().is_starting();
-        if count == 0 && starting && !self.overrides {
-            return ui::starting_workspace("订阅", cx);
-        }
         let columns = usize::from(self.columns.max(1));
         let height = (profile::MIN_HEIGHT + profile::GAP).to_pixels(window.rem_size());
         let cards = ui::virtual_rows::rows(
@@ -560,7 +557,7 @@ impl Render for ProfilesPage {
         ui::workspace()
             .child(ui::workspace_header(
                 if self.overrides { "覆写" } else { "订阅" },
-                if starting && !self.overrides {
+                if starting && count > 0 && !self.overrides {
                     "启动中"
                 } else {
                     ""
@@ -705,7 +702,9 @@ impl Render for ProfilesPage {
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, w, cx| {
                         this.import_paths(paths.paths().to_vec(), w, cx)
                     }))
-                    .child(if count == 0 {
+                    .child(if count == 0 && starting && !self.overrides {
+                        ui::starting(cx).into_any_element()
+                    } else if count == 0 {
                         ui::empty(
                             if self.overrides {
                                 IconName::FileCode

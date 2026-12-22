@@ -43,6 +43,7 @@ pub(super) const CONNECTION_COLUMNS: [(&str, f32); 12] = [
 pub(super) struct RecordsTable {
     pub(super) kind: TrafficKind,
     pub(super) live: bool,
+    pub(super) starting: bool,
     pub(super) records: Vec<Record>,
     pub(super) visible: Vec<usize>,
     pub(super) query: String,
@@ -59,6 +60,7 @@ impl RecordsTable {
         let mut table = Self {
             kind,
             live: false,
+            starting: false,
             records: Vec::new(),
             visible: vec![],
             query: String::new(),
@@ -332,6 +334,9 @@ impl TableDelegate for RecordsTable {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        if self.starting {
+            return ui::starting(cx);
+        }
         let (icon, title, desc) = match self.kind {
             TrafficKind::Connections => (
                 IconName::Activity,

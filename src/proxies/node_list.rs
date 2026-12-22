@@ -72,25 +72,28 @@ impl ProxiesPage {
             .collect();
         let direct = self.session.read(cx).mode() == Some(crate::session::ProxyMode::Direct);
         if direct || groups.is_empty() {
-            let (icon, heading, description) = if direct {
-                (
-                    IconName::Route,
-                    "当前为直连模式",
-                    "切换到规则或全局模式后查看代理组。",
-                )
-            } else if self.groups.is_empty() {
-                (
-                    IconName::Network,
-                    "暂无代理组",
-                    "启用配置并启动内核后，代理组和节点会显示在这里。",
-                )
-            } else {
-                (
-                    IconName::Search,
-                    "没有匹配的节点",
-                    "尝试其他关键词，或关闭“仅显示可用节点”。",
-                )
-            };
+            let (icon, heading, description) =
+                if self.groups.is_empty() && self.session.read(cx).core().is_starting() {
+                    (IconName::Cpu, "启动中", "")
+                } else if direct {
+                    (
+                        IconName::Route,
+                        "当前为直连模式",
+                        "切换到规则或全局模式后查看代理组。",
+                    )
+                } else if self.groups.is_empty() {
+                    (
+                        IconName::Network,
+                        "暂无代理组",
+                        "启用配置并启动内核后，代理组和节点会显示在这里。",
+                    )
+                } else {
+                    (
+                        IconName::Search,
+                        "没有匹配的节点",
+                        "尝试其他关键词，或关闭“仅显示可用节点”。",
+                    )
+                };
             let empty = ui::empty(icon, heading, description, cx).id("proxy-groups-empty");
             #[cfg(test)]
             let empty = {

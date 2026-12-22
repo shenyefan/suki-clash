@@ -147,7 +147,7 @@ impl SettingsPage {
             core::ProviderKind::Rules
         };
         if session.core().is_starting() {
-            return ui::empty(IconName::Cpu, "启动中", "", cx);
+            return ui::starting(cx);
         }
         if !session.is_running() {
             return ui::empty(IconName::FolderDown, "内核未运行", "", cx);

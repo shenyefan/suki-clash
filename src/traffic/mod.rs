@@ -51,7 +51,11 @@ impl TrafficPage {
             DismissConnectionDetails,
             Some("Connections"),
         )]);
-        let table = cx.new(|cx| TableState::new(RecordsTable::new(kind), window, cx));
+        let table = cx.new(|cx| {
+            let mut records = RecordsTable::new(kind);
+            records.starting = session.read(cx).core().is_starting();
+            TableState::new(records, window, cx)
+        });
         let query = cx.new(|cx| {
             InputState::new(window, cx).placeholder(match kind {
                 TrafficKind::Connections => "搜索主机、进程或代理链",
@@ -67,6 +71,13 @@ impl TrafficPage {
         let subscriptions = vec![
             cx.observe(&session, move |this, session, cx| {
                 let runtime = session.read(cx).runtime();
+                let starting = session.read(cx).core().is_starting();
+                if this.table.read(cx).delegate().starting != starting {
+                    this.table.update(cx, |table, cx| {
+                        table.delegate_mut().starting = starting;
+                        cx.notify();
+                    });
+                }
                 if this.kind == TrafficKind::Connections {
                     let live = runtime.connections_live && session.read(cx).is_running();
                     if this.table.read(cx).delegate().live != live {
