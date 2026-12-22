@@ -554,7 +554,7 @@ impl Actor {
             };
         }
         if let Err(error) = self.restore_all_selections().await {
-            self.runtime_warning = Some(format!("节点选择恢复失败：{error}"));
+            self.runtime_warnings.push(error);
         }
         self.snapshot.proxy_names.clear();
         self.snapshot.resources = super::Resources::default();
@@ -649,10 +649,6 @@ impl Actor {
             .await;
         self.snapshot.operation_active = false;
         self.snapshot.progress = None;
-        match &result {
-            Ok(()) => log::info!("自动更新订阅完成，共 {count} 项"),
-            Err(error) => log::error!("自动更新订阅失败：{error}"),
-        }
         result
     }
 }

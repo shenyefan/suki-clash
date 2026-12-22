@@ -36,6 +36,22 @@ fn actor(paths: AppPaths) -> Actor {
     Actor::new(paths, sender, receiver)
 }
 
+#[test]
+fn geodata_notice_waits_for_bundled_assets_and_reports_real_absence() {
+    let (_root, paths) = fixture(None);
+    let mut owner = actor(paths);
+    owner.publish(Phase::Preparing, None);
+    assert!(owner.snapshot.notices.is_empty());
+    owner.publish(Phase::Starting, None);
+    assert!(
+        owner
+            .snapshot
+            .notices
+            .iter()
+            .any(|notice| notice.contains("geoip.dat"))
+    );
+}
+
 const SLEEPING_CORE: &str = "#!/bin/sh\nfor arg do\nif [ \"$arg\" = -t ]; then exit 0; fi\ndone\n: > child-started\nexec /bin/sleep 30\n";
 
 #[cfg(unix)]
@@ -65,6 +81,7 @@ async fn late_provider_selection_settles_without_overwriting_new_choices_and_exp
         let requests = requests.clone();
         let selected = selected.clone();
         async move {
+            let mut stalled = None;
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut bytes = Vec::new();
@@ -100,6 +117,11 @@ async fn late_provider_selection_settles_without_overwriting_new_choices_and_exp
                     .split_whitespace()
                     .nth(1)
                     .unwrap();
+                if route == "/proxies" && stalled.is_none() {
+                    // Keep this read pending while serving the concurrent provider request.
+                    stalled = Some(stream);
+                    continue;
+                }
                 let body = if header.starts_with("PUT /proxies/") {
                     let body: serde_json::Value =
                         serde_json::from_slice(&bytes[header_end..]).unwrap();
@@ -152,6 +174,12 @@ async fn late_provider_selection_settles_without_overwriting_new_choices_and_exp
     });
     actor.publish(Phase::Ready, None);
     actor.restore_proxy_selections().await.unwrap();
+    assert!(
+        actor.selection_recovery.is_some(),
+        "read timeout lost saved choices"
+    );
+    assert!(selected.lock().unwrap().is_empty());
+    actor.settle_proxy_selections().await.unwrap();
     assert!(
         actor.selection_recovery.is_some(),
         "missing cold groups must remain pending"
@@ -639,7 +667,7 @@ async fn restored_core_is_ready_before_proxy_recovery_and_reports_its_independen
     let error = actor.restore_running(launch).await.unwrap_err();
     assert_eq!(actor.snapshot.phase(), Phase::Ready);
     assert_eq!(actor.snapshot.version(), Some("restored"));
-    assert!(error.contains("内核已就绪；系统代理未应用"), "{error}");
+    assert!(error.contains("系统代理未应用"), "{error}");
     assert!(error.contains("未启用 HTTP 或混合代理端口"), "{error}");
     actor.stop().await.unwrap();
     server.abort();
@@ -1493,15 +1521,20 @@ fn core_settings(paths: &AppPaths, port: u16) {
 
 #[cfg(unix)]
 #[tokio::test]
-#[ignore = "requires explicit SUKI_TEST_MIHOMO; only isolated loopback listeners"]
+#[ignore = "requires explicit SUKI_TEST_BUNDLE; only isolated loopback listeners"]
 async fn real_startup_keeps_requested_port_and_invalid_configuration() {
-    use std::os::unix::fs::PermissionsExt as _;
     let (_root, paths) = fixture(None);
-    let binary = paths.directory(DirectoryKind::Core).join("mihomo");
-    std::fs::copy(std::env::var_os("SUKI_TEST_MIHOMO").unwrap(), &binary).unwrap();
-    std::fs::set_permissions(binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Supply Geo assets so the occupied port is the only startup failure.
+    let bundle = std::env::var_os("SUKI_TEST_BUNDLE").unwrap();
+    crate::bootstrap::prepare(&paths, Path::new(&bundle), || false).unwrap();
+    let repository = Repository::open(paths.clone()).unwrap();
+    let set_port = |port| {
+        core_settings(&paths, port);
+        // Seed the same defaults as first launch before comparing the files byte-for-byte.
+        crate::preferences::initialize(&repository).unwrap();
+    };
     let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    core_settings(&paths, occupied.local_addr().unwrap().port());
+    set_port(occupied.local_addr().unwrap().port());
     let [native, app] = crate::configuration::Preferences::paths(&paths);
     let before = [
         std::fs::read(&native).unwrap(),
@@ -1512,7 +1545,7 @@ async fn real_startup_keeps_requested_port_and_invalid_configuration() {
     assert!(owner.running.is_none());
     assert_eq!(std::fs::read(&native).unwrap(), before[0]);
     assert_eq!(std::fs::read(&app).unwrap(), before[1]);
-    core_settings(&paths, 0);
+    set_port(0);
     save_profile(&paths, 7, "rules: ['MATCH,DIRECT']");
     owner.activate(7).await.unwrap();
     owner.stop().await.unwrap();

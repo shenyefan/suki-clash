@@ -186,11 +186,11 @@ impl Actor {
                 return Err(match self.system_proxy.clear().await {
                     Ok(observed) => {
                         self.snapshot.system_proxy = observed;
-                        format!("内核已就绪；系统代理未应用：{cause}")
+                        format!("系统代理未应用：{cause}")
                     }
                     Err(error) => {
                         self.snapshot.system_proxy = Default::default();
-                        format!("内核已就绪；系统代理未应用：{cause}；清理失败：{error}")
+                        format!("系统代理未应用：{cause}；清理失败：{error}")
                     }
                 });
             }

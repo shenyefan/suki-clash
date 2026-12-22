@@ -176,18 +176,23 @@ fn main() {
                 .bundleIdentifier()
                 .is_some()
             {
+                let mut failures = Vec::new();
                 for scheme in ["clash", "suki-clash"] {
                     let registration = cx.update(|cx| cx.register_url_scheme(scheme));
                     if let Err(error) = registration.await {
-                        cx.update(|cx| {
-                            integration::announce_module(
-                                "WARNING",
-                                "desktop",
-                                format!("无法注册订阅链接处理：{error}"),
-                                cx,
-                            )
-                        });
+                        failures.push((scheme, error.to_string()));
                     }
+                }
+                if !failures.is_empty() {
+                    let causes = crate::failure::scoped(failures);
+                    cx.update(|cx| {
+                        integration::announce_module(
+                            "WARNING",
+                            "desktop",
+                            format!("无法注册订阅链接：{causes}"),
+                            cx,
+                        )
+                    });
                 }
             }
         })
