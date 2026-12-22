@@ -1,6 +1,6 @@
 use super::{
     ProfilesPage,
-    model::{Document, DocumentKind, valid_remote_url},
+    model::{Document, DocumentKind, Encryption, valid_remote_url},
 };
 use crate::ui;
 use crate::ui::theme::{control, layout, space, text};
@@ -24,7 +24,35 @@ pub(super) enum EditorMode {
     Information,
     Import,
 }
+impl SearchableListItem for Encryption {
+    type Value = Self;
+    fn title(&self) -> SharedString {
+        match self {
+            Self::None => "不加密",
+            Self::X25519 => "Age X25519",
+            Self::Pq => "Age PQ",
+        }
+        .into()
+    }
+    fn value(&self) -> &Self {
+        self
+    }
+}
+pub(super) type EncryptionSelect = Entity<SelectState<Vec<Encryption>>>;
+pub(super) fn encryption_select(
+    value: Encryption,
+    window: &mut Window,
+    cx: &mut App,
+) -> EncryptionSelect {
+    let choices = vec![Encryption::None, Encryption::X25519, Encryption::Pq];
+    let index = choices
+        .iter()
+        .position(|item| *item == value)
+        .map(IndexPath::new);
+    cx.new(|cx| SelectState::new(choices, index, window, cx))
+}
 pub(super) struct ImportInputs {
+    pub(super) encryption: EncryptionSelect,
     pub(super) url: Entity<InputState>,
     pub(super) token: Entity<InputState>,
     pub(super) agent: Entity<InputState>,
@@ -65,7 +93,8 @@ pub(super) struct DocumentEditor {
     self_proxy: bool,
     accept_invalid_certs: bool,
     cleared_token: Option<String>,
-    cleared_age: Option<String>,
+    encryption: EncryptionSelect,
+    _encryption_change: Subscription,
 }
 impl DocumentEditor {
     pub(super) fn new(
@@ -150,6 +179,14 @@ impl DocumentEditor {
                         .placeholder("留空使用全局默认")
                 })
             });
+        let encryption = import_inputs
+            .as_ref()
+            .map(|inputs| inputs.encryption.clone())
+            .unwrap_or_else(|| encryption_select(document.encryption, window, cx));
+        let encryption_change = cx.subscribe(
+            &encryption,
+            |_, _, _: &gpui_kit::component::select::SelectEvent<Vec<Encryption>>, cx| cx.notify(),
+        );
         let age = import_inputs
             .as_ref()
             .map(|inputs| inputs.age.clone())
@@ -210,7 +247,8 @@ impl DocumentEditor {
             self_proxy: document.self_proxy,
             accept_invalid_certs: document.accept_invalid_certs,
             cleared_token: None,
-            cleared_age: None,
+            encryption,
+            _encryption_change: encryption_change,
             owner,
             document,
             mode,
@@ -241,7 +279,7 @@ impl DocumentEditor {
         vec![
             self.document.enabled.to_string(),
             self.cleared_token.is_some().to_string(),
-            self.cleared_age.is_some().to_string(),
+            format!("{:?}", self.encryption.read(cx).selected_value()),
             self.with_proxy.to_string(),
             self.self_proxy.to_string(),
             self.accept_invalid_certs.to_string(),
@@ -281,9 +319,6 @@ impl DocumentEditor {
         );
         if self.token.read(cx).value().is_empty() && self.cleared_token.is_some() {
             document.credentials.token = super::credentials::SecretEdit::Clear;
-        }
-        if self.age.read(cx).value().is_empty() && self.cleared_age.is_some() {
-            document.credentials.age = super::credentials::SecretEdit::Clear;
         }
         if self.mode == EditorMode::Content {
             document.content = self.content.read(cx).value().to_string();
@@ -343,7 +378,22 @@ impl DocumentEditor {
             }
             document.token = self.token.read(cx).value().to_string();
             document.user_agent = self.agent.read(cx).value().to_string();
-            document.age_key = self.age.read(cx).value().to_string();
+            document.encryption = self
+                .encryption
+                .read(cx)
+                .selected_value()
+                .copied()
+                .unwrap_or_default();
+            if document.encryption == Encryption::None {
+                document.age_key.clear();
+                document.credentials.age = if self.initial.encryption != Encryption::None {
+                    super::credentials::SecretEdit::Clear
+                } else {
+                    super::credentials::SecretEdit::Keep
+                };
+            } else {
+                document.age_key = self.age.read(cx).value().to_string();
+            }
         }
         let editor = (cx.weak_entity(), self.revision(cx));
         match self.owner.update(cx, |owner, cx| {
@@ -513,47 +563,28 @@ impl Render for DocumentEditor {
 
             if self.document.kind == DocumentKind::Profile {
                 form = form.child(ui::field_label(
-                    "Age 私钥",
-                    Input::new(&self.age)
-                        .id("document-age")
-                        .mask_toggle()
+                    "加密方式",
+                    Select::new(&self.encryption)
                         .with_size(control::STANDARD)
                         .w_full()
-                        .aria_label("Age 私钥")
-                        .when(self.mode == EditorMode::Information, |input| {
-                            input.suffix(
-                                ui::icon_button(
-                                    "clear-saved-age",
-                                    if self.cleared_age.is_some() {
-                                        IconName::RotateCcw
-                                    } else {
-                                        IconName::Trash
-                                    },
-                                    if self.cleared_age.is_some() {
-                                        "撤销清除私钥"
-                                    } else {
-                                        "清除已保存私钥"
-                                    },
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        let value = if let Some(previous) = this.cleared_age.take()
-                                        {
-                                            previous
-                                        } else {
-                                            this.cleared_age =
-                                                Some(this.age.read(cx).value().to_string());
-                                            String::new()
-                                        };
-                                        this.age.update(cx, |state, cx| {
-                                            state.set_value(value, window, cx)
-                                        });
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        }),
+                        .accessibility_label("加密方式"),
                 ));
+                if self
+                    .encryption
+                    .read(cx)
+                    .selected_value()
+                    .is_some_and(|value| *value != Encryption::None)
+                {
+                    form = form.child(ui::field_label(
+                        "Age 私钥",
+                        Input::new(&self.age)
+                            .id("document-age")
+                            .mask_toggle()
+                            .with_size(control::STANDARD)
+                            .w_full()
+                            .aria_label("Age 私钥"),
+                    ));
+                }
             }
         }
         if self.document.kind != DocumentKind::Profile {

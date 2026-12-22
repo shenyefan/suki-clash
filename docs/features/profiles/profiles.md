@@ -8,7 +8,7 @@
 
 - HTTP/HTTPS 链接导入、本地文件导入、文件拖放及新建 YAML。页面有链接时直接下载，没有链接时打开信息表单；设置图标主动打开与编辑信息共用的表单，地址同步。
 - 单项、所选和全部远程订阅更新；本地订阅不执行网络更新。
-- User-Agent、Authorization、下载超时、Age X25519 私钥解密。
+- User-Agent、Authorization、下载超时、订阅加密方式可选不加密、Age X25519 或 Age PQ。只保存方式，私钥单独存入系统凭据库。
 - `Content-Disposition` 名称（缺失时取链接文件名或站点名，保留用户自定义名称）、`subscription-userinfo` 流量与到期信息、`profile-update-interval` 小时间隔、`profile-web-page-url` 主页及最后更新时间。
 - 名称、地址、正文、更新间隔及自动更新设置；列表排序、单项和批量删除、撤销、复制链接、二维码及打开源文件。
 - 订阅激活、活动来源编辑或更新后的热加载；停机时编辑只保存，不启动内核。

@@ -46,6 +46,7 @@ pub(crate) struct ProfilesPage {
     import_token: Entity<InputState>,
     import_agent: Entity<InputState>,
     import_age: Entity<InputState>,
+    import_encryption: editor::EncryptionSelect,
     _subscriptions: Vec<Subscription>,
     pending_profile: Option<(u64, ProfileCompletion)>,
 }
@@ -69,9 +70,10 @@ impl ProfilesPage {
                 .masked(true)
         });
         let import_agent = cx.new(|cx| InputState::new(window, cx).placeholder("留空使用全局默认"));
+        let import_encryption = editor::encryption_select(model::Encryption::None, window, cx);
         let import_age = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("AGE-SECRET-KEY-")
+                .placeholder("填写对应的 Age 私钥")
                 .masked(true)
         });
         let subscriptions = vec![
@@ -160,6 +162,7 @@ impl ProfilesPage {
             import_token,
             import_agent,
             import_age,
+            import_encryption,
             _subscriptions: subscriptions,
             pending_profile: None,
         }
@@ -225,6 +228,7 @@ impl ProfilesPage {
             token: self.import_token.clone(),
             agent: self.import_agent.clone(),
             age: self.import_age.clone(),
+            encryption: self.import_encryption.clone(),
         });
         let editor = cx.new(|cx| {
             DocumentEditor::new(owner.clone(), document, mode, import_inputs, window, cx)
@@ -299,7 +303,15 @@ impl ProfilesPage {
         }
         document.token = self.import_token.read(cx).value().to_string();
         document.user_agent = self.import_agent.read(cx).value().to_string();
-        document.age_key = self.import_age.read(cx).value().to_string();
+        document.encryption = self
+            .import_encryption
+            .read(cx)
+            .selected_value()
+            .copied()
+            .unwrap_or_default();
+        if document.encryption != model::Encryption::None {
+            document.age_key = self.import_age.read(cx).value().to_string();
+        }
         document.credentials = CredentialEdits::from_inputs(&document.token, &document.age_key);
         document
     }
@@ -484,6 +496,9 @@ impl ProfilesPage {
                     .update(cx, |state, cx| state.set_value("", window, cx));
                 this.import_token
                     .update(cx, |state, cx| state.set_value("", window, cx));
+                this.import_encryption.update(cx, |state, cx| {
+                    state.set_selected_value(&model::Encryption::None, window, cx)
+                });
                 this.import_age
                     .update(cx, |state, cx| state.set_value("", window, cx));
             }

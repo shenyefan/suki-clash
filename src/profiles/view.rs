@@ -824,7 +824,8 @@ mod interaction_tests {
             assert_eq!(agent.left(), url.left());
             assert_eq!(timeout.right(), url.right());
             assert_eq!(token.right(), url.right());
-            let age = window.find("field-Age 私钥").bounds();
+            assert!(window.try_find("document-age").is_none());
+            let age = window.find("field-加密方式").bounds();
             let system = window.find("with-proxy").bounds();
             let kernel = window.find("self-proxy").bounds();
             let insecure = window.find("invalid-certs").bounds();
@@ -904,6 +905,7 @@ mod interaction_tests {
                 let mut document = Document::new(42, DocumentKind::Profile);
                 document.name = "已保存的订阅".into();
                 document.url = "https://example.com/saved.yaml".into();
+                document.encryption = crate::profiles::model::Encryption::X25519;
                 page.open_editor(document, false, window, cx);
             });
         })

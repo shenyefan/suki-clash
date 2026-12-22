@@ -72,8 +72,10 @@ impl Actor {
                 if settings.encrypt {
                     settings
                         .recipient
-                        .parse::<age::x25519::Recipient>()
-                        .map_err(|error| crate::logging::rejected("Age接收方公钥无效", error))?;
+                        .parse::<age::pq::Recipient>()
+                        .map_err(|error| {
+                            crate::logging::rejected("Age PQ 接收方公钥无效", error)
+                        })?;
                 }
                 let vault = crate::profiles::CredentialStore::gist(&self.paths);
                 let previous = vault.read(0).await?;
@@ -81,8 +83,8 @@ impl Actor {
                 if !desired.1.is_empty() {
                     desired
                         .1
-                        .parse::<age::x25519::Identity>()
-                        .map_err(|error| crate::logging::rejected("Age私钥无效", error))?;
+                        .parse::<age::pq::Identity>()
+                        .map_err(|error| crate::logging::rejected("Age PQ 私钥无效", error))?;
                 }
                 if desired != previous {
                     vault.write(0, &desired.0, &desired.1).await?;

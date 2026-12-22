@@ -53,6 +53,15 @@ impl TrafficUsage {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Encryption {
+    #[default]
+    None,
+    X25519,
+    Pq,
+}
+
 #[derive(Clone)]
 pub(crate) struct Document {
     pub(crate) id: u64,
@@ -70,6 +79,7 @@ pub(crate) struct Document {
     pub(crate) self_proxy: bool,
     pub(crate) accept_invalid_certs: bool,
     pub(crate) token: String,
+    pub(crate) encryption: Encryption,
     pub(crate) age_key: String,
     pub(crate) credentials: super::credentials::CredentialEdits,
     pub(crate) usage: Option<TrafficUsage>,
@@ -108,6 +118,7 @@ impl Document {
             self_proxy: false,
             accept_invalid_certs: false,
             token: String::new(),
+            encryption: Encryption::None,
             age_key: String::new(),
             credentials: Default::default(),
             usage: None,

@@ -26,6 +26,7 @@ struct Profile {
     with_proxy: bool,
     self_proxy: bool,
     accept_invalid_certs: bool,
+    encryption: super::model::Encryption,
     updated_at: Option<i64>,
     home: String,
     usage: Option<TrafficUsage>,
@@ -48,6 +49,7 @@ impl Profile {
             with_proxy: document.with_proxy,
             self_proxy: document.self_proxy,
             accept_invalid_certs: document.accept_invalid_certs,
+            encryption: document.encryption,
             updated_at: document.updated_at,
             home: document.home,
             usage: document.usage,
@@ -65,6 +67,7 @@ impl Profile {
         document.with_proxy = self.with_proxy;
         document.self_proxy = self.self_proxy;
         document.accept_invalid_certs = self.accept_invalid_certs;
+        document.encryption = self.encryption;
         document.updated_at = self.updated_at;
         document.home = self.home;
         document.usage = self.usage;
@@ -133,6 +136,7 @@ mod tests {
         paths.create().unwrap();
         let mut document = Document::new(7, DocumentKind::Profile);
         document.name = "订阅 / agent".into();
+        document.encryption = crate::profiles::model::Encryption::Pq;
         document.user_agent = "custom agent".into();
         document.interval = "0".into();
         write_values(&paths, &store::metadata_values(&[document])).unwrap();
@@ -149,6 +153,7 @@ mod tests {
         assert_eq!(json["profiles"]["selected_profile_id"], 7);
         let entry = &json["profiles"]["items"][0];
         assert_eq!(entry["id"], 7);
+        assert_eq!(entry["encryption"], "pq");
         assert_eq!(entry["name"], "renamed");
         assert_eq!(entry["update_interval_minutes"], 0);
         assert_eq!(entry["request_timeout_seconds"], 30);

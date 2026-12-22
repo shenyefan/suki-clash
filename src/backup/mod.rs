@@ -243,8 +243,8 @@ impl Archive {
         );
         let text = if let Some(recipient) = recipient {
             let recipient = recipient
-                .parse::<age::x25519::Recipient>()
-                .map_err(|error| crate::logging::rejected("Age接收方公钥无效", error))?;
+                .parse::<age::pq::Recipient>()
+                .map_err(|error| crate::logging::rejected("Age PQ 接收方公钥无效", error))?;
             let encryptor =
                 age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
                     .map_err(|error| {
@@ -284,8 +284,8 @@ impl Archive {
         let text = if text.starts_with("-----BEGIN AGE ENCRYPTED FILE-----") {
             let identity = identity
                 .ok_or("此备份需要Age私钥")?
-                .parse::<age::x25519::Identity>()
-                .map_err(|error| crate::logging::rejected("Age私钥无效", error))?;
+                .parse::<age::pq::Identity>()
+                .map_err(|error| crate::logging::rejected("Age PQ 私钥无效", error))?;
             let decryptor = age::Decryptor::new(age::armor::ArmoredReader::new(text.as_bytes()))
                 .map_err(|error| crate::logging::rejected("Age备份格式无效", error))?;
             let reader = decryptor
@@ -563,12 +563,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let source = paths(root.path());
         let archive = Archive::capture(&source).unwrap();
-        let key = age::x25519::Identity::generate();
+        let key = age::pq::Identity::generate();
         let public = key.to_public().to_string();
         let encrypted = archive.encode(Some(&public)).unwrap();
         assert!(encrypted.starts_with("-----BEGIN AGE ENCRYPTED FILE-----"));
         assert!(Archive::decode(&encrypted, None).is_err());
-        let wrong = age::x25519::Identity::generate().to_string();
+        let wrong = age::pq::Identity::generate().to_string();
         assert!(Archive::decode(&encrypted, Some(wrong.expose_secret())).is_err());
         let key = key.to_string();
         assert_eq!(

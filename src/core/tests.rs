@@ -3878,7 +3878,7 @@ async fn gist_credentials_are_isolated_keep_individual_secrets_and_reject_stale_
             .0
             .is_empty()
     );
-    let identity = age::x25519::Identity::generate();
+    let identity = age::pq::Identity::generate();
     use age::secrecy::ExposeSecret as _;
     let settings = Settings {
         encrypt: true,

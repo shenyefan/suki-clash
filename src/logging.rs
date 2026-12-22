@@ -17,23 +17,6 @@ pub(crate) fn diagnostic_error<T: std::fmt::Display>(
 pub(crate) fn rejected<T: std::fmt::Display>(message: T, _cause: impl std::fmt::Display) -> T {
     message
 }
-#[track_caller]
-fn record(level: log::Level, details: impl std::fmt::Display) {
-    let location = std::panic::Location::caller();
-    let module = location
-        .file()
-        .trim_start_matches("src/")
-        .trim_end_matches(".rs")
-        .replace(['/', '\\'], "::");
-    let target = format!("suki_clash::{module}");
-    log::log!(
-        target: &target,
-        level,
-        "{details}；位于 {} 第 {} 行",
-        location.file(),
-        location.line()
-    );
-}
 pub(crate) fn error_message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }

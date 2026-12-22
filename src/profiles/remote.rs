@@ -1,6 +1,21 @@
 //! Decode subscription response metadata independently from transport and UI.
-use super::model::{Document, TrafficUsage};
+use super::model::{Document, Encryption, TrafficUsage};
 use std::{collections::BTreeMap, io::Read as _};
+pub(crate) fn identity(document: &Document) -> Result<Option<Box<dyn age::Identity>>, String> {
+    let key = document.age_key.trim();
+    Ok(Some(match document.encryption {
+        Encryption::None => return Ok(None),
+        Encryption::X25519 => Box::new(
+            key.parse::<age::x25519::Identity>()
+                .map_err(|_| "Age X25519 私钥无效")?,
+        ),
+        Encryption::Pq => Box::new(
+            key.parse::<age::pq::Identity>()
+                .map_err(|_| "Age PQ 私钥无效")?,
+        ),
+    }))
+}
+
 pub(crate) fn apply(
     document: &mut Document,
     bytes: &[u8],
@@ -8,15 +23,11 @@ pub(crate) fn apply(
     initial: bool,
 ) -> Result<(), String> {
     let mut body = Vec::new();
-    if !document.age_key.is_empty() {
-        let identity = document
-            .age_key
-            .parse::<age::x25519::Identity>()
-            .map_err(|error| crate::logging::rejected("Age 私钥无效", error))?;
+    if let Some(identity) = identity(document)? {
         let decryptor = age::Decryptor::new(age::armor::ArmoredReader::new(bytes))
             .map_err(|error| crate::logging::rejected("Age 订阅格式无效", error))?;
         let reader = decryptor
-            .decrypt(std::iter::once(&identity as &dyn age::Identity))
+            .decrypt(std::iter::once(identity.as_ref()))
             .map_err(|error| crate::logging::diagnostic_error("Age 订阅解密失败", error))?;
         reader
             .take(crate::configuration::INPUT_LIMIT + 1)
@@ -309,7 +320,7 @@ mod tests {
     fn encrypted_subscription_requires_matching_age_identity() {
         use age::secrecy::ExposeSecret as _;
         use std::io::Write as _;
-        let identity = age::x25519::Identity::generate();
+        let identity = age::pq::Identity::generate();
         let encryptor = age::Encryptor::with_recipients(std::iter::once(
             &identity.to_public() as &dyn age::Recipient
         ))
@@ -321,10 +332,19 @@ mod tests {
             .unwrap();
         writer.finish().unwrap();
         let mut doc = Document::new(1, DocumentKind::Profile);
+        doc.encryption = super::Encryption::Pq;
         doc.age_key = identity.to_string().expose_secret().to_string();
         apply(&mut doc, &bytes, &headers(b""), false).unwrap();
         assert!(doc.content.contains("MATCH,DIRECT"));
-        doc.age_key = age::x25519::Identity::generate()
+        doc.encryption = super::Encryption::X25519;
+        assert!(super::identity(&doc).is_err());
+        // Public test vector from age 0.13 native/x25519.rs.
+        doc.age_key =
+            "AGE-SECRET-KEY-1GQ9778VQXMMJVE8SK7J6VT8UJ4HDQAJUVSFCWCM02D8GEWQ72PVQ2Y5J33".into();
+        assert!(super::identity(&doc).unwrap().is_some());
+        doc.encryption = super::Encryption::Pq;
+        assert!(super::identity(&doc).is_err());
+        doc.age_key = age::pq::Identity::generate()
             .to_string()
             .expose_secret()
             .to_string();
