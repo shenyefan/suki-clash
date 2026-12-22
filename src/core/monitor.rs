@@ -394,13 +394,13 @@ pub(super) async fn run(
                                 Ok(result) if scope==Some((result.generation,result.epoch)) => {
                                     probes.complete(result, &mut runtime);
                                 },
-                                Err(error) => runtime.probe_error=Some(format!("查询任务异常：{error}")),
+                                Err(error) => {probes.state=ProbeState::Idle; runtime.probe_error=Some(format!("查询任务异常：{error}"));},
                                 _ => {},
                             }
                         }
                         if !cfg!(test) && runtime.connected && runtime.proxy_port.is_some() && probe.is_none()
                             && !refresh.as_ref().is_some_and(|rx| rx.borrow().selections_pending)
-                            && probes.due() {
+                            && probes.due(Instant::now()) {
                             let mut observed=current;observed.proxy_port=runtime.proxy_port.unwrap_or(0);probe=Some(tokio::spawn(probe_exit(paths.clone(),observed,target.clone(),shutdown.clone())));
                         }
                     }
@@ -481,52 +481,83 @@ pub(super) async fn sample(
         .map_err(|error| crate::logging::diagnostic_error("连接响应无效", error))?;
     Ok((decode_connections(&bytes)?, mode, dns, proxies, port))
 }
+enum ProbeState {
+    Waiting(Instant),
+    Running(Instant),
+    Idle,
+}
+
 struct ProbeSchedule {
-    earliest: Instant,
-    retry: Option<Instant>,
-    requested: bool,
+    state: ProbeState,
+    ip_failures: u8,
+    latency_failures: u8,
 }
 
 impl Default for ProbeSchedule {
     fn default() -> Self {
         Self {
-            earliest: Instant::now() + Duration::from_secs(5),
-            retry: None,
-            requested: true,
+            state: ProbeState::Waiting(Instant::now() + Duration::from_secs(15)),
+            ip_failures: 0,
+            latency_failures: 0,
         }
     }
 }
 
 impl ProbeSchedule {
     fn request(&mut self) {
-        self.requested = true;
-        self.retry = None;
+        if matches!(self.state, ProbeState::Idle) {
+            self.state = ProbeState::Waiting(Instant::now());
+            log::debug!(target: "statistics", "仪表盘请求出口检测");
+        } else {
+            log::debug!(target: "statistics", "合并仪表盘出口检测请求");
+        }
     }
 
-    fn due(&mut self) -> bool {
-        let now = Instant::now();
-        if now < self.earliest {
+    fn due(&mut self, now: Instant) -> bool {
+        if !matches!(self.state, ProbeState::Waiting(at) if now >= at) {
             return false;
         }
-        std::mem::take(&mut self.requested) || self.retry.is_some_and(|at| now >= at)
+        self.state = ProbeState::Running(now);
+        log::debug!(target: "statistics", "开始出口检测，IP 和延迟此前连续失败 {}、{} 次", self.ip_failures, self.latency_failures);
+        true
     }
 
     fn complete(&mut self, mut result: Probe, runtime: &mut Runtime) {
-        if self.retry.take().is_none() && (result.error.is_some() || result.latency_error.is_some())
-        {
-            let causes = crate::failure::scoped(
-                result
-                    .latency_error
-                    .clone()
-                    .map(|error| ("网络延迟", error))
-                    .into_iter()
-                    .chain(result.error.clone().map(|error| ("出口 IP", error))),
-            );
-            log::debug!(target: "statistics", "{causes}，30 秒后重试");
-            self.retry = Some(Instant::now() + Duration::from_secs(30));
-            // Publish successes immediately. A failed first attempt neither raises nor clears a warning.
-            result.error = None;
-            result.latency_error = None;
+        let now = Instant::now();
+        if let ProbeState::Running(start) = self.state {
+            log::debug!(target: "statistics", "出口检测耗时 {} ms", now.duration_since(start).as_millis());
+        }
+        self.state = ProbeState::Idle;
+        let mut retry = None;
+        for (name, count, error, success) in [
+            (
+                "出口 IP",
+                &mut self.ip_failures,
+                &mut result.error,
+                result.ip_info.is_some(),
+            ),
+            (
+                "网络延迟",
+                &mut self.latency_failures,
+                &mut result.latency_error,
+                result.latency.is_some(),
+            ),
+        ] {
+            if success {
+                *count = 0;
+            } else if let Some(cause) = error {
+                *count = (*count + 1).min(3);
+                if *count < 3 {
+                    let delay = u64::from(*count) * 10;
+                    log::debug!(target: "statistics", "{name} 第 {count} 次失败，{cause}");
+                    retry = Some(retry.map_or(delay, |seconds: u64| seconds.min(delay)));
+                    *error = None;
+                }
+            }
+        }
+        if let Some(seconds) = retry {
+            log::debug!(target: "statistics", "{seconds} 秒后重试出口检测");
+            self.state = ProbeState::Waiting(now + Duration::from_secs(seconds));
         }
         runtime.apply_probe(result);
     }
@@ -774,30 +805,35 @@ mod tests {
     }
 
     #[test]
-    fn probe_waits_then_retries_once_and_recovers_independently() {
+    fn probe_coalesces_refreshes_and_requires_three_consecutive_failures() {
+        use std::time::{Duration, Instant};
         let mut schedule = super::ProbeSchedule::default();
         schedule.request();
-        assert!(!schedule.due());
-        schedule.earliest = std::time::Instant::now();
-        assert!(schedule.due());
-        assert!(!schedule.due());
+        let now = Instant::now();
+        assert!(!schedule.due(now + Duration::from_secs(14)));
+        assert!(schedule.due(now + Duration::from_secs(15)));
+        assert!(!schedule.due(now + Duration::from_secs(15)));
         let mut runtime = super::Runtime::default();
+        schedule.request(); // Refresh while the first probe is running.
         let failed = || super::Probe {
             latency: Some(18),
             error: Some("HTTP 503".into()),
             ..Default::default()
         };
+        for seconds in [10, 20] {
+            schedule.request();
+            schedule.complete(failed(), &mut runtime);
+            schedule.request();
+            assert_eq!(runtime.latency, Some(18));
+            assert!(runtime.probe_error.is_none());
+            assert!(!schedule.due(Instant::now() + Duration::from_secs(seconds - 1)));
+            assert!(schedule.due(Instant::now() + Duration::from_secs(seconds)));
+        }
         schedule.complete(failed(), &mut runtime);
-        assert_eq!(runtime.latency, Some(18));
-        assert!(runtime.probe_error.is_none());
-        assert!(!schedule.due());
-        schedule.retry = Some(std::time::Instant::now());
-        assert!(schedule.due());
-        schedule.complete(failed(), &mut runtime);
-        assert!(!schedule.due());
+        assert!(!schedule.due(Instant::now() + Duration::from_secs(60)));
         assert_eq!(runtime.probe_error.as_deref(), Some("HTTP 503"));
         schedule.request();
-        assert!(schedule.due());
+        assert!(schedule.due(Instant::now()));
         schedule.complete(
             super::Probe {
                 ip_info: Some(super::IpInfo {
@@ -812,6 +848,8 @@ mod tests {
         assert_eq!(runtime.external_ip.as_deref(), Some("203.0.113.8"));
         assert!(runtime.probe_error.is_none());
         assert_eq!(runtime.latency, Some(18));
+        assert!(runtime.latency_error.is_none());
+        assert_eq!(schedule.ip_failures, 0);
     }
 
     #[test]

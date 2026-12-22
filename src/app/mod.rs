@@ -173,7 +173,8 @@ impl SukiApp {
     }
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
-        if page == Page::Overview
+        if self.page != page
+            && page == Page::Overview
             && let Some(window) = cx.active_window()
         {
             cx.defer(move |cx| {
