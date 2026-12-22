@@ -19,7 +19,7 @@ Windows 安装程序创建 `inno-install` 标记；普通版不包含标记。�
 
 ## 自动打包与发布
 
-`.github/workflows/release.yml` 的 prepare/build/release 三阶段保留原有四个目标：win-x64、win-arm64、osx-arm64、linux-x64。标签必须等于根 Cargo.toml 的版本；发布任务只创建或更新草稿，不修改已公开的发布。
+`.github/workflows/release.yml` 的 prepare/build/release 三阶段保留原有四个目标：win-x64、win-arm64、osx-arm64、linux-x64。标签必须匹配根 Cargo.toml 的版本并带有 v 前缀；发布任务只创建或更新草稿，不修改已公开的发布。
 
 1. `packaging/runtime.sh` 下载并验证首次运行所需的 Mihomo 与 Geo 数据。
 2. 在原生 runner 构建主程序和带维护入口的独立 service。Windows 使用静态 CRT。
@@ -28,27 +28,91 @@ Windows 安装程序创建 `inno-install` 标记；普通版不包含标记。�
 5. `packaging/pack.py` 调用 ISCC、hdiutil 或复制 AppImage，生成首次安装产物、更新产物、独立服务产物及平台清单。
 6. `packaging/release.sh` 校验清单引用的产物存在，收集所有平台产物并生成 SHA256SUMS，上传 GitHub Release 草稿。
 
-打包入口：
+### 触发方式与产物
 
-```text
-python packaging/stage.py TARGET VERSION RUNTIME_DIR STAGE_DIR
-python packaging/pack.py VERSION TARGET CHANNEL STAGE_DIR OUTPUT_DIR
+在 [发布工作流](../../.github/workflows/release.yml) 中，分支手动运行只执行准备和构建。每个渠道上传一个 `packages-<channel>`，保留 14 天。标签运行还会执行 `release`。推送前同步根目录的 `Cargo.toml` 与 `Cargo.lock`，版本使用三段数字，标签须为 `v` 加同一版本号。服务版本独立取自 [platform-service/Cargo.toml](../../platform-service/Cargo.toml)。
+
+四个渠道全部构建成功后，[release.sh](../../packaging/release.sh) 检查首次安装文件与清单中引用的文件，生成发布说明和 `SHA256SUMS`，再上传草稿。检查草稿后手动发布。应用从 GitHub 的 `releases/latest/download/releases.<channel>.json` 检查更新，草稿不会成为该入口的更新源。
+
+## 本地打包
+
+在对应系统的仓库根目录运行。CI 使用 Python 3.12，脚本需要 Python 3.11 或更高版本的 `tomllib`。保留 Cargo 默认输出目录，因为 [stage.py](../../packaging/stage.py) 分别从 `target/<target>/release` 和 `platform-service/target/<target>/release` 读取两个可执行文件。
+
+| 构建环境 | Rust target | channel | 打包工具 |
+| --- | --- | --- | --- |
+| Windows x64 | `x86_64-pc-windows-msvc` | `win-x64` | MSVC x64、Inno Setup |
+| Windows ARM64 目标 | `aarch64-pc-windows-msvc` | `win-arm64` | MSVC ARM64、Inno Setup |
+| macOS Apple Silicon | `aarch64-apple-darwin` | `osx-arm64` | sips、iconutil、hdiutil |
+| Linux x64 | `x86_64-unknown-linux-gnu` | `linux-x64` | gh、linuxdeploy 和工作流列出的系统依赖 |
+
+### 准备离线资源
+
+可以下载同一次 Actions 运行的 `runtime` 产物并解压到仓库根目录的 `runtime/`。也可以在已配置 GitHub CLI 的 Linux 环境中执行以下命令。需要 Bash、gh、jq、unzip、gzip、sha256sum 和 GitHub API 访问权限。CI 通过环境变量 `GH_TOKEN` 提供访问凭据。
+
+```bash
+bash packaging/runtime.sh runtime
 ```
 
-Windows 本地打包需要通过 `ISCC_PATH` 指向 ISCC.exe。安装脚本为 `packaging/windows/setup.iss`，提供安装目录、开始菜单、可选桌面快捷方式、suki-clash 协议注册和卸载入口。更新通过 `/SUKIWAITPID` 等待当前应用结束，应用内先完成内核及系统代理退出准备；安装失败不等于更新成功。安装和覆盖升级在文件落盘后，以安装程序已有的管理员权限执行 `suki-clash-service.exe --install --install-service`，复用维护程序的停止、系统副本替换、注册、启动及就绪检查。卸载在删除应用文件前执行 `--uninstall`。服务安装失败时禁止自动启动应用，完成页显示需修复并返回非零退出码；服务移除失败时中止卸载。维护输出记录到安装／卸载日志；防火墙警告退出码 2 单独提示，不误判为服务安装失败。
+[runtime.sh](../../packaging/runtime.sh) 一次生成四套目录。将所需的 `runtime/<target>/` 连同内部清单和资源复制到对应机器，保持层级。每次打包使用新的工作目录，避免旧的 stage 目录影响组装。
+
+### macOS 与 Linux
+
+以下示例使用 Bash。Linux x64 请将前两行改为 `target=x86_64-unknown-linux-gnu` 和 `channel=linux-x64`。Linux 组装时还需要 gh 下载固定版本的 linuxdeploy。
+
+```bash
+target=aarch64-apple-darwin
+channel=osx-arm64
+set -eu
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+work=$(mktemp -d)
+rustup target add "$target"
+cargo build --locked --release --target "$target" --bin suki-clash
+cargo build --locked --release --manifest-path platform-service/Cargo.toml --target "$target" --features standalone,client --bin suki-clash-service
+python3 packaging/stage.py "$target" "$version" "runtime/$target" "$work/stage"
+python3 packaging/pack.py "$version" "$target" "$channel" "$work/stage" "$work/Releases"
+echo "$work/Releases"
+```
+
+### Windows
+
+在对应目标的 MSVC 开发者 PowerShell 7.3 或以上版本运行。ARM64 请同时改为 `aarch64-pc-windows-msvc` 和 `win-arm64`。将 ISCC.exe 加入 PATH 或设置 `ISCC_PATH`。
+
+```powershell
+$target = 'x86_64-pc-windows-msvc'
+$channel = 'win-x64'
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
+$version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+$work = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+rustup target add $target
+cargo build --locked --release --target $target --bin suki-clash
+cargo build --locked --release --manifest-path platform-service/Cargo.toml --target $target --features standalone,client --bin suki-clash-service
+python packaging/stage.py $target $version "runtime/$target" "$work/stage"
+python packaging/pack.py $version $target $channel "$work/stage" "$work/Releases"
+Get-ChildItem "$work/Releases"
+```
+
+### 核对打包结果
+
+[pack.py](../../packaging/pack.py) 写入安装文件、更新文件、服务副本、`build.<channel>.json` 和 `releases.<channel>.json`。核对版本、渠道和目标，检查清单引用的文件大小和 SHA-256。正式构建需要在编译主程序前设置 `SUKI_UPDATE_REPOSITORY=owner/repo`，本地测试包可留空。
+
+### Windows 安装与维护
+
+安装脚本为 `packaging/windows/setup.iss`，提供安装目录、开始菜单、可选桌面快捷方式、suki-clash 协议注册和卸载入口。更新通过 `/SUKIWAITPID` 等待当前应用结束，应用内先完成内核及系统代理退出准备；安装失败不等于更新成功。安装和覆盖升级在文件落盘后，以安装程序已有的管理员权限执行 `suki-clash-service.exe --install --install-service`，复用维护程序的停止、系统副本替换、注册、启动及就绪检查。卸载在删除应用文件前执行 `--uninstall`。服务安装失败时禁止自动启动应用，完成页显示需修复并返回非零退出码；服务移除失败时中止卸载。维护输出记录到安装／卸载日志；防火墙警告退出码 2 单独提示，不误判为服务安装失败。
 
 ## 更新清单与暂存
 
-每个平台发布 `releases.CHANNEL.json`，当前格式为：
+每个平台发布 `releases.CHANNEL.json`，下例展示字段结构，大小与摘要为占位值。
 
 ```json
 {
-  "version": "0.7.0",
+  "version": "0.8.5",
   "channel": "win-x64",
-  "portable": {"file_name": "SukiClash-0.7.0-win-x64-Update.zip", "size": 123, "sha256": "64 hexadecimal characters"},
-  "installer": {"file_name": "SukiClash-0.7.0-win-x64-Setup.exe", "size": 456, "sha256": "64 hexadecimal characters"},
-  "service_version": "0.1.1",
-  "service": {"file_name": "SukiClash-0.7.0-win-x64-Service.exe", "size": 789, "sha256": "64 hexadecimal characters"}
+  "portable": {"file_name": "SukiClash-0.8.5-win-x64-Update.zip", "size": 123, "sha256": "64 hexadecimal characters"},
+  "installer": {"file_name": "SukiClash-0.8.5-win-x64-Setup.exe", "size": 456, "sha256": "64 hexadecimal characters"},
+  "service_version": "0.1.3",
+  "service": {"file_name": "SukiClash-0.8.5-win-x64-Service.exe", "size": 789, "sha256": "64 hexadecimal characters"}
 }
 ```
 

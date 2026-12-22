@@ -9,7 +9,7 @@
 <p align="center">基于 Rust、GPUI Kit 和 Mihomo 的桌面代理客户端</p>
 
 <p align="center">
-  <a href="../../releases">下载</a> ·
+  <a href="https://github.com/shenyefan/suki-clash/releases">下载</a> ·
   <a href="docs/README.md">项目文档</a> ·
   <a href="#开源致谢">开源致谢</a>
 </p>
@@ -28,44 +28,46 @@ Suki Clash 使用 GPUI Kit 的 GPUI Fast 后端构建原生桌面界面，以 Mi
 - **运行信息**：实时流量、流量历史、连接详情、规则查看，以及内核和程序日志。
 - **网络集成**：系统代理、代理守卫、TUN 和平台服务管理。
 - **桌面功能**：深浅主题、托盘、开机自启、内核与资源数据库更新。
-- **备份与维护**：本地备份、GitHub Gist 备份、可选 Age 加密、诊断导出和应用更新。
+- **备份与维护**：本地备份、GitHub Gist 备份、可选 Age PQ 加密、诊断导出和应用更新。
 
 具体执行边界、已知限制和待验收项见[功能对照与差距清单](docs/reference/cv/cv-gap-checklist.md)。
 
 ## 下载与使用
 
-在 [GitHub Releases](../../releases) 中选择对应平台和架构的文件。仓库中的发布工作流配置了以下产物，是否已有可用版本以 Releases 页面为准：
+在 [GitHub Releases](https://github.com/shenyefan/suki-clash/releases) 选择系统和架构。首次安装只需下载下表中的一个文件。文件名前缀为 `SukiClash-版本号-渠道`。
 
-| 平台 | 架构 | 文件形式 |
+| 平台 | 渠道 | 首次安装 |
 | --- | --- | --- |
-| Windows | x64、ARM64 | 安装程序、免安装 ZIP |
-| macOS | Apple Silicon（ARM64） | PKG、应用压缩包 |
-| Linux | x64 | AppImage |
+| Windows x64 | `win-x64` | 运行 `-Setup.exe`，或将 `-Portable.zip` 完整解压到可写目录 |
+| Windows ARM64 | `win-arm64` | 同上，选择 ARM64 包 |
+| macOS Apple Silicon | `osx-arm64` | 打开 `.dmg`，将 Suki Clash.app 拖到“应用程序”后启动 |
+| Linux x64 | `linux-x64` | 为 `.AppImage` 添加执行权限后启动 |
 
-正式包包含 Mihomo 和初始化所需的 Geo 数据。启动后导入订阅或本地配置，选择订阅并启动内核，再按需启用系统代理或 TUN。
+`Update`、`Service` 和 `releases.*.json` 供应用更新使用。发布页的 `SHA256SUMS` 可用于核对下载文件。当前发布包未提供发布者签名或 Apple 公证。
 
-Windows 免安装版的用户数据仍保存在平台应用目录。TUN 与服务操作需要相应的平台权限；当前安装包和压缩包未签名、未公证。
+正式包附带 Mihomo 和 Geo 数据。导入订阅或本地配置，选择并激活配置，再按需开启系统代理或 TUN。Windows 安装版随安装程序维护系统服务。免安装版的用户配置仍在系统应用目录，系统服务由虚拟网卡页管理。
 
-## 从源码构建
+### 加密与备份
 
-准备支持 Rust 2024 Edition 的 Rust 工具链，以及当前平台的原生构建依赖。Windows 使用 MSVC 工具链；Linux 所需开发库可参考[发布工作流](.github/workflows/release.yml)。
+- 订阅默认不加密。加密订阅按提供方要求选择 Age X25519 或 Age PQ，再填写对应私钥。已保存的加密订阅如果没有记录加密方式，需要在“编辑信息”里选择。
+- 本地和 Gist 的加密备份仅接受 Age PQ。升级前请保留旧版程序和原私钥，旧 X25519 加密备份无法直接用新版恢复。备份不包含系统凭据库，私钥需单独保管。
 
-在仓库根目录执行：
+## 开发与打包
+
+使用 [仓库指定的 Rust stable 工具链](rust-toolchain.toml)。Windows 使用 MSVC，macOS 需要 Xcode 命令行工具，Linux 的原生库见[工作流](.github/workflows/release.yml)的 `Install Linux native dependencies` 步骤。
+
+在仓库根目录运行开发检查和主程序。
 
 ```sh
-# 构建主程序
-cargo build --locked --release --bin suki-clash
-
-# 构建平台服务
-cargo build --locked --release \
-  --manifest-path platform-service/Cargo.toml \
-  --features standalone,client \
-  --bin suki-clash-service
+cargo fmt --all -- --check
+cargo clippy --locked --tests
+cargo test --locked
+cargo run --locked --bin suki-clash
 ```
 
-Windows PowerShell 可将第二条命令写成一行。主程序和平台服务须配套构建与分发。
+开发运行不会自动下载正式包的离线资源。生成可分发安装包需要同时编译主程序和平台服务，准备离线资源，再依次执行 `stage.py`、`pack.py`。详见[本地打包步骤](docs/build/distribution.md#本地打包)。
 
-开发运行可使用 `cargo run --locked --bin suki-clash`。直接从源码运行不会自动获得正式包附带的离线内核与 Geo 资源，资源准备、目录布局和打包步骤见下方文档。
+在 GitHub Actions 中选择 **Build desktop packages** 并从分支手动运行，可下载四个渠道的构建产物。推送与主程序版本匹配的 `vX.Y.Z` 标签后，工作流还会创建或更新 Release 草稿。公开发布需另行确认。
 
 ## 文档
 
@@ -75,7 +77,7 @@ Windows PowerShell 可将第二条命令写成一行。主程序和平台服务�
 | 设置与数据存储 | [设置存储](docs/features/settings/settings.md) |
 | 订阅管理 | [订阅](docs/features/profiles/profiles.md) |
 | 配置合成与覆写 | [规则、覆写、DNS 与嗅探](docs/features/configuration/flow.md) |
-| 分发与更新 | [Velopack 打包与更新](docs/build/velopack.md) |
+| 分发与更新 | [桌面打包、分发与更新](docs/build/distribution.md) |
 | 开发约定 | [AGENTS.md](AGENTS.md)、[DESIGN.md](DESIGN.md) |
 
 ## 开源致谢
@@ -97,7 +99,7 @@ Windows PowerShell 可将第二条命令写成一行。主程序和平台服务�
 | [Lucide](https://github.com/lucide-icons/lucide) | GPUI Kit 组件使用的图标资源 |
 | [QuickJS](https://github.com/bellard/quickjs)、[rquickjs](https://github.com/DelSkayn/rquickjs) | JavaScript 覆写执行 |
 | [Tree-sitter](https://github.com/tree-sitter/tree-sitter) | 编辑器语法解析与高亮 |
-| [Velopack](https://github.com/velopack/velopack) | 应用打包、分发与更新 |
+| [Inno Setup](https://jrsoftware.org/isinfo.php)、[self_update](https://crates.io/crates/self_update) | Windows 安装程序与应用更新 |
 | [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy)、[AppImage](https://github.com/AppImage/AppImageKit) | Linux 应用打包 |
 | [FontTools](https://github.com/fonttools/fonttools) | 旗帜字体裁剪与处理 |
 

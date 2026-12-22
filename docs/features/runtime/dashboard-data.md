@@ -59,9 +59,13 @@ CV 的 `mihomo_traffic_date` / `mihomo_memory_date` storage key 是 WebSocket �
 
 内核字段语义已核对 Mihomo 官方 [connections.go](https://github.com/MetaCubeX/mihomo/blob/Meta/hub/route/connections.go)、[manager.go](https://github.com/MetaCubeX/mihomo/blob/Meta/tunnel/statistic/manager.go) 与 [tracker.go](https://github.com/MetaCubeX/mihomo/blob/Meta/tunnel/statistic/tracker.go)，并阅读本地 CV 速率订阅／采样及 ClashSuki `TrafficStatisticsStore` 调用链。参考项目没有作为本账本的状态或持久化实现。
 
-## 进入刷新
+## 启动与刷新
 
-每次进入或再次点击仪表盘均通过 `refresh_overview` 递增独立探测与控制读取修订，刷新控制状态、代理快照、出口 IP 和延迟。不会清空实时流、累计账本、排行或上次可用的 IP／延迟；失败保留旧值并报告真实原因。新值取得后按字段替换，内核代次／配置变化继续取消旧探测并校验结果身份。
+- 启动时保留卡片、列表表头和工具栏。订阅和代理组读取到配置即可展示，实时数据等待内核就绪。托盘悬停提示启动中，依赖内核的菜单操作暂时禁用。
+- 内核就绪后约 1 秒开始采集实时流量并回读控制状态。出口检测最早在就绪 15 秒后执行，还需控制连接正常、代理端口可用、节点选择恢复结束。系统代理和 TUN 使用同一调度策略。
+- [出口检测](../../../src/core/monitor.rs)通过本地代理并行请求测速地址和 IP 服务。IP 先请求 api.ip.sb，失败后换用 ipwho.is，同一轮换源只计一次。网络延迟和出口 IP 各自记录连续失败次数。
+- 前两次失败记录 Debug，分别等待 10 秒、20 秒再试。连续第三次失败才报告 Warning。两项共享一次探测任务，等待时间不同时取较短值。两项都已成功或达到告警阈值时，停止本轮自动重试。已有结果保留，同一内核与配置下重新取得有效值后按项报告恢复。
+- 从其他页面进入仪表盘会请求刷新，重复点击当前页不会发起检测。启动等待、检测中和等待重试时合并刷新请求。更换内核代次或配置修订时取消旧检测、重置计时并拒绝过期结果。
 
 ## 小时账本检查记录（2026-11-08）
 

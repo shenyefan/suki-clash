@@ -50,13 +50,13 @@
 
 工作区原先没有参考目录，已按用户授权从官方仓库克隆 `dev`，本次读取提交为 `cd5156fb8a1363b1d9b3bb09fa034e8068350fa3`，提交日期 2026-11-09。未修改参考仓库，也未将本次定向检查计入历史全文审计覆盖。历史版本文档仍描述此前平台上的同步记录。
 
-- [app-data-provider.tsx](../../../clash-verge-rev-dev/src/providers/app-data-provider.tsx)：代理视图 15 秒刷新，`refetchIntervalInBackground: false`。
-- [query-client.ts](../../../clash-verge-rev-dev/src/services/query-client.ts)：上述参数映射为 SWR 的 `refreshWhenHidden: false`。
-- [app-store.tsx](../../../clash-verge-rev-dev/src/store/app-store.tsx)：运行状态主要靠事件，30 秒轮询只在 document 可见时执行；恢复焦点或可见时重新读取状态。
-- [use-visibility.ts](../../../clash-verge-rev-dev/src/hooks/use-visibility.ts)、[use-traffic-monitor.ts](../../../clash-verge-rev-dev/src/hooks/use-traffic-monitor.ts)：窗口不可见时跳过图表快照的界面状态更新；worker 仍接收流量样本，可见时重新请求快照。不能据此宣称后台流量采集已停止。
-- [use-mihomo-ws-subscription.ts](../../../clash-verge-rev-dev/src/hooks/use-mihomo-ws-subscription.ts)：共享 WS 按订阅者引用计数保活，失败后约 1 秒重连；没有统一的锁屏暂停条件。
-- [use-connection-data.ts](../../../clash-verge-rev-dev/src/hooks/use-connection-data.ts)：连接与连接数量流按订阅者保活，最后一个订阅者退出后关闭。
-- [speed_task.rs](../../../clash-verge-rev-dev/src-tauri/src/core/tray/speed_task.rs)：启用托盘速率时后台流持续运行，5 秒未收到有效数据触发重连，重试间隔 1 秒；退出或托盘消失时结束。
+- [app-data-provider.tsx](https://github.com/clash-verge-rev/clash-verge-rev/blob/cd5156fb8a1363b1d9b3bb09fa034e8068350fa3/src/providers/app-data-provider.tsx)：代理视图 15 秒刷新，`refetchIntervalInBackground: false`。
+- [query-client.ts](https://github.com/clash-verge-rev/clash-verge-rev/blob/cd5156fb8a1363b1d9b3bb09fa034e8068350fa3/src/services/query-client.ts)：上述参数映射为 SWR 的 `refreshWhenHidden: false`。
+- [app-store.tsx](https://github.com/clash-verge-rev/clash-verge-rev/blob/cd5156fb8a1363b1d9b3bb09fa034e8068350fa3/src/store/app-store.tsx)：运行状态主要靠事件，30 秒轮询只在 document 可见时执行；恢复焦点或可见时重新读取状态。
+- [use-visibility.ts](https://github.com/clash-verge-rev/clash-verge-rev/blob/cd5156fb8a1363b1d9b3bb09fa034e8068350fa3/src/hooks/use-visibility.ts)、[use-traffic-monitor.ts](https://github.com/clash-verge-rev/clash-verge-rev/blob/cd5156fb8a1363b1d9b3bb09fa034e8068350fa3/src/hooks/use-traffic-monitor.ts)：窗口不可见时跳过图表快照的界面状态更新；worker 仍接收流量样本，可见时重新请求快照。不能据此宣称后台流量采集已停止。
+- [use-mihomo-ws-subscription.ts](https://github.com/clash-verge-rev/clash-verge-rev/blob/cd5156fb8a1363b1d9b3bb09fa034e8068350fa3/src/hooks/use-mihomo-ws-subscription.ts)：共享 WS 按订阅者引用计数保活，失败后约 1 秒重连；没有统一的锁屏暂停条件。
+- [use-connection-data.ts](https://github.com/clash-verge-rev/clash-verge-rev/blob/cd5156fb8a1363b1d9b3bb09fa034e8068350fa3/src/hooks/use-connection-data.ts)：连接与连接数量流按订阅者保活，最后一个订阅者退出后关闭。
+- [speed_task.rs](https://github.com/clash-verge-rev/clash-verge-rev/blob/cd5156fb8a1363b1d9b3bb09fa034e8068350fa3/src-tauri/src/core/tray/speed_task.rs)：启用托盘速率时后台流持续运行，5 秒未收到有效数据触发重连，重试间隔 1 秒；退出或托盘消失时结束。
 
 在本次检索的 CV `src-tauri`、`crates` 中没有找到 Windows WTS 会话锁定或电源广播监听，也没有找到 Suki 对应监听。因此，CV 的窗口可见性策略可以参考，但不能当作已经验证的 Windows 锁屏检测实现，更不能把普通失焦等同于锁屏。
 
