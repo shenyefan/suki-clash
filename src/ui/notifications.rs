@@ -1,6 +1,6 @@
 //! One native notification list per window, painted above modal popups.
 use gpui_kit::{
-    base::{POPUP_PRIORITY, Root, RootPlugin},
+    base::{Root, RootPlugin, TOP_PRIORITY},
     component::notification::{Notification, NotificationList},
     *,
 };
@@ -47,8 +47,7 @@ impl ToastLayer {
 impl RootPlugin for ToastLayer {}
 impl Render for ToastLayer {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        deferred(div().absolute().inset_0().child(self.list.clone()))
-            .with_priority(POPUP_PRIORITY + 10)
+        deferred(div().absolute().inset_0().child(self.list.clone())).with_priority(TOP_PRIORITY)
     }
 }
 pub(crate) fn init(cx: &mut App) {
