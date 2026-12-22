@@ -172,8 +172,9 @@ impl Client {
         &self,
         order: &[String],
     ) -> Result<crate::proxies::runtime::Proxies, String> {
-        let (proxies, providers) =
-            tokio::join!(self.get("/proxies"), self.get("/providers/proxies"));
+        // Provider snapshots can be much larger than readiness responses.
+        let read = |path| self.request(Method::GET, path, Duration::from_secs(5));
+        let (proxies, providers) = tokio::join!(read("/proxies"), read("/providers/proxies"));
         let mut proxies = crate::proxies::runtime::Proxies::parse(&proxies?, order)?;
         proxies.scopes = self.scopes.clone();
         match providers {

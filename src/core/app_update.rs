@@ -52,7 +52,8 @@ impl Actor {
                     .as_ref()
                     .and_then(|release| release.changelog.as_ref().err())
                 {
-                    self.runtime_warning = Some(format!("获取完整变更失败：{error}"));
+                    self.runtime_warnings
+                        .push(format!("获取完整变更失败：{error}"));
                 }
                 self.app_release = release.map(|release| *release);
             }

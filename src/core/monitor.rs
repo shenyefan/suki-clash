@@ -95,6 +95,7 @@ pub(crate) struct Runtime {
     pub(crate) ip_info: Option<IpInfo>,
     pub(crate) error: Option<String>,
     pub(crate) probe_error: Option<String>,
+    pub(crate) latency_error: Option<String>,
 }
 impl Runtime {
     fn apply_memory(&mut self, state: super::streams::State) {
@@ -124,15 +125,46 @@ impl Runtime {
             self.memory_error = state.error;
         }
     }
+    pub(super) fn probe_changes(&self, previous: &Self) -> (Option<String>, Option<String>) {
+        let same = (self.generation, self.epoch) == (previous.generation, previous.epoch);
+        let mut failed = Vec::new();
+        let mut recovered = Vec::new();
+        for (name, current, old) in [
+            ("出口 IP", &self.probe_error, &previous.probe_error),
+            ("网络延迟", &self.latency_error, &previous.latency_error),
+        ] {
+            match (current, same && old.is_some()) {
+                (Some(cause), false) => failed.push((name, cause.clone())),
+                (None, true) => recovered.push(name),
+                _ => {}
+            }
+        }
+        let warning = match failed.as_slice() {
+            [] => None,
+            [(name, cause)] => Some(format!("{name}：{cause}")),
+            _ => Some(crate::failure::scoped(failed)),
+        };
+        (
+            warning,
+            (!recovered.is_empty()).then(|| format!("已恢复：{}", recovered.join("、"))),
+        )
+    }
+
     fn apply_probe(&mut self, result: Probe) {
+        // Only a new sample confirms recovery. Keep the last value on failure.
         if let Some(latency) = result.latency {
             self.latency = Some(latency);
+            self.latency_error = None;
+        } else if result.latency_error.is_some() {
+            self.latency_error = result.latency_error;
         }
         if let Some(info) = result.ip_info {
             self.external_ip = Some(info.ip.clone());
             self.ip_info = Some(info);
+            self.probe_error = None;
+        } else if result.error.is_some() {
+            self.probe_error = result.error;
         }
-        self.probe_error = result.error;
     }
 }
 fn send(
@@ -151,6 +183,7 @@ pub(super) struct ProbeControl {
     pub(super) revision: u64,
     pub(super) proxies: u64,
     pub(super) visible: bool,
+    pub(super) selections_pending: bool,
 }
 pub(super) async fn run(
     paths: AppPaths,
@@ -188,17 +221,19 @@ pub(super) async fn run(
         history_error: history.error(),
         ..Default::default()
     };
+    // Keep the log channel live while the sampler waits for its first tick.
+    let (stream_target, streams) = watch::channel(None);
     let mut connections = super::streams::Feed::start(
         "/connections?interval=1000",
-        target.clone(),
+        streams.clone(),
         shutdown.clone(),
     );
-    let mut traffic = super::streams::Feed::start("/traffic", target.clone(), shutdown.clone());
-    let mut memory = super::streams::Feed::start("/memory", target.clone(), shutdown.clone());
+    let mut traffic = super::streams::Feed::start("/traffic", streams.clone(), shutdown.clone());
+    let mut memory = super::streams::Feed::start("/memory", streams, shutdown.clone());
     let mut timer = tokio::time::interval(Duration::from_secs(1));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_control: Option<Instant> = None;
-    let mut probe_requested = true;
+    let mut probes = ProbeSchedule::default();
     let mut probe_revision = refresh
         .as_ref()
         .map_or(0, |control| control.borrow().revision);
@@ -235,7 +270,9 @@ pub(super) async fn run(
             history.set_proxies(&Proxies::default());
             scope = next_scope;
             last_control = None;
-            probe_requested = true;
+            stream_target.send_replace(None);
+            timer.reset();
+            probes = ProbeSchedule::default();
             connection_error = None;
             traffic_error = None;
             runtime = Runtime {
@@ -267,7 +304,7 @@ pub(super) async fn run(
                             if receiver.has_changed().is_err() { refresh=None; }
                             else {
                                 let request = receiver.borrow_and_update().clone();
-                                if probe_revision != request.revision { probe_requested=true; probe_revision=request.revision; }
+                                if probe_revision != request.revision { probes.request(); probe_revision=request.revision; }
                                 if control_revision != request.proxies { last_control=None; control_revision=request.proxies; }
                                 if !visible && request.visible { last_control=None; }
                                 visible=request.visible;
@@ -329,6 +366,9 @@ pub(super) async fn run(
                     },
                     _=timer.tick()=> {
                         let Some(current)=target.borrow().clone() else {continue;};
+                        if stream_target.borrow().is_none() {
+                            stream_target.send_replace(Some(current.clone()));
+                        }
                         if last_control.is_none() || visible && last_control.is_some_and(|last|last.elapsed()>=Duration::from_secs(15)) {
                             last_control=Some(Instant::now());
                             let observed=tokio::select! {biased;_=shutdown.changed()=>break,changed=target.changed()=>{if changed.is_err(){break;}continue;},result=read_control(&current)=>result};
@@ -352,15 +392,15 @@ pub(super) async fn run(
                         if let Some(task)=probe.as_ref() && task.is_finished() && let Some(task)=probe.take() {
                             match task.await {
                                 Ok(result) if scope==Some((result.generation,result.epoch)) => {
-                                    if result.error.is_none() { log::debug!("出口 IP 检测完成"); }
-                                    runtime.apply_probe(result)
+                                    probes.complete(result, &mut runtime);
                                 },
-                                Err(error) => runtime.probe_error=Some(format!("出口 IP 查询任务异常：{error}")),
+                                Err(error) => runtime.probe_error=Some(format!("查询任务异常：{error}")),
                                 _ => {},
                             }
                         }
-                        if !cfg!(test) && runtime.connected && runtime.proxy_port.is_some() && probe.is_none() && probe_requested {
-                            probe_requested=false;
+                        if !cfg!(test) && runtime.connected && runtime.proxy_port.is_some() && probe.is_none()
+                            && !refresh.as_ref().is_some_and(|rx| rx.borrow().selections_pending)
+                            && probes.due() {
                             let mut observed=current;observed.proxy_port=runtime.proxy_port.unwrap_or(0);probe=Some(tokio::spawn(probe_exit(paths.clone(),observed,target.clone(),shutdown.clone())));
                         }
                     }
@@ -441,12 +481,64 @@ pub(super) async fn sample(
         .map_err(|error| crate::logging::diagnostic_error("连接响应无效", error))?;
     Ok((decode_connections(&bytes)?, mode, dns, proxies, port))
 }
+struct ProbeSchedule {
+    earliest: Instant,
+    retry: Option<Instant>,
+    requested: bool,
+}
+
+impl Default for ProbeSchedule {
+    fn default() -> Self {
+        Self {
+            earliest: Instant::now() + Duration::from_secs(5),
+            retry: None,
+            requested: true,
+        }
+    }
+}
+
+impl ProbeSchedule {
+    fn request(&mut self) {
+        self.requested = true;
+        self.retry = None;
+    }
+
+    fn due(&mut self) -> bool {
+        let now = Instant::now();
+        if now < self.earliest {
+            return false;
+        }
+        std::mem::take(&mut self.requested) || self.retry.is_some_and(|at| now >= at)
+    }
+
+    fn complete(&mut self, mut result: Probe, runtime: &mut Runtime) {
+        if self.retry.take().is_none() && (result.error.is_some() || result.latency_error.is_some())
+        {
+            let causes = crate::failure::scoped(
+                result
+                    .latency_error
+                    .clone()
+                    .map(|error| ("网络延迟", error))
+                    .into_iter()
+                    .chain(result.error.clone().map(|error| ("出口 IP", error))),
+            );
+            log::debug!(target: "statistics", "{causes}，30 秒后重试");
+            self.retry = Some(Instant::now() + Duration::from_secs(30));
+            // Publish successes immediately. A failed first attempt neither raises nor clears a warning.
+            result.error = None;
+            result.latency_error = None;
+        }
+        runtime.apply_probe(result);
+    }
+}
+
+#[derive(Default)]
 struct Probe {
     generation: u64,
     epoch: u64,
     latency: Option<u32>,
-    ip: Option<String>,
     ip_info: Option<IpInfo>,
+    latency_error: Option<String>,
     error: Option<String>,
 }
 async fn probe_exit(
@@ -474,10 +566,7 @@ async fn probe_services(
     let mut result = Probe {
         generation: target.generation,
         epoch: target.epoch,
-        latency: None,
-        ip: None,
-        ip_info: None,
-        error: None,
+        ..Default::default()
     };
     if *shutdown.borrow()
         || changes.borrow().as_ref().is_none_or(|current| {
@@ -543,38 +632,26 @@ async fn probe_services(
         Err(crate::failure::join(&errors))
     };
     let (latency, ip) = tokio::join!(latency, ip);
-    let mut errors = Vec::new();
     match latency {
         Ok(Some((_, elapsed))) => result.latency = Some(elapsed),
         Ok(None) => {}
-        Err(error) => errors.push(("出口请求", error)),
+        Err(error) => result.latency_error = Some(error),
     }
     match ip {
-        Ok(ip) => {
-            result.ip = ip.as_ref().map(|info| info.ip.clone());
-            result.ip_info = ip;
-        }
-        Err(error) => errors.push(("出口 IP 检测", error)),
-    }
-    if !errors.is_empty() {
-        result.error = Some(crate::failure::scoped(errors));
+        Ok(ip) => result.ip_info = ip,
+        Err(error) => result.error = Some(error),
     }
     result
-}
-fn parse_ip(bytes: &[u8]) -> Result<String, String> {
-    let response: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|error| crate::logging::diagnostic_error("IP 服务响应格式无效", error))?;
-    response
-        .get("ip")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|value| value.parse::<std::net::IpAddr>().ok())
-        .map(|ip| ip.to_string())
-        .ok_or_else(|| "IP 服务未返回有效地址".into())
 }
 fn parse_ip_info(bytes: &[u8]) -> Result<IpInfo, String> {
     let response: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|error| crate::logging::diagnostic_error("IP 服务响应格式无效", error))?;
-    let ip = parse_ip(bytes)?;
+    let ip = response
+        .get("ip")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<std::net::IpAddr>().ok())
+        .map(|ip| ip.to_string())
+        .ok_or("IP 服务未返回有效地址")?;
     let text = |key: &str| {
         response
             .get(key)
@@ -667,6 +744,77 @@ async fn probe_http(
 #[cfg(all(test, unix))]
 mod tests {
     #[test]
+    fn probe_transitions_merge_common_causes_and_only_recover_in_the_same_scope() {
+        let live = super::Runtime {
+            generation: 1,
+            ..Default::default()
+        };
+        let mut failed = live.clone();
+        failed.probe_error = Some("超时".into());
+        failed.latency_error = Some("超时".into());
+        assert_eq!(
+            failed.probe_changes(&live),
+            (Some("[出口 IP、网络延迟] 超时".into()), None)
+        );
+        assert_eq!(failed.probe_changes(&failed), (None, None));
+        let mut partial = failed.clone();
+        partial.probe_error = None;
+        assert_eq!(
+            partial.probe_changes(&failed),
+            (None, Some("已恢复：出口 IP".into()))
+        );
+        assert_eq!(
+            live.probe_changes(&partial),
+            (None, Some("已恢复：网络延迟".into()))
+        );
+        assert_eq!(
+            super::Runtime::default().probe_changes(&failed),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn probe_waits_then_retries_once_and_recovers_independently() {
+        let mut schedule = super::ProbeSchedule::default();
+        schedule.request();
+        assert!(!schedule.due());
+        schedule.earliest = std::time::Instant::now();
+        assert!(schedule.due());
+        assert!(!schedule.due());
+        let mut runtime = super::Runtime::default();
+        let failed = || super::Probe {
+            latency: Some(18),
+            error: Some("HTTP 503".into()),
+            ..Default::default()
+        };
+        schedule.complete(failed(), &mut runtime);
+        assert_eq!(runtime.latency, Some(18));
+        assert!(runtime.probe_error.is_none());
+        assert!(!schedule.due());
+        schedule.retry = Some(std::time::Instant::now());
+        assert!(schedule.due());
+        schedule.complete(failed(), &mut runtime);
+        assert!(!schedule.due());
+        assert_eq!(runtime.probe_error.as_deref(), Some("HTTP 503"));
+        schedule.request();
+        assert!(schedule.due());
+        schedule.complete(
+            super::Probe {
+                ip_info: Some(super::IpInfo {
+                    ip: "203.0.113.8".into(),
+                    ..Default::default()
+                }),
+                latency_error: Some("timeout".into()),
+                ..Default::default()
+            },
+            &mut runtime,
+        );
+        assert_eq!(runtime.external_ip.as_deref(), Some("203.0.113.8"));
+        assert!(runtime.probe_error.is_none());
+        assert_eq!(runtime.latency, Some(18));
+    }
+
+    #[test]
     fn ip_metadata_keeps_timezone_and_failed_refresh_keeps_last_success() {
         let info = super::parse_ip_info(
             br#"{"ip":"203.0.113.9","timezone":"Asia/Shanghai","country_code":"CN"}"#,
@@ -681,18 +829,18 @@ mod tests {
         assert_eq!(nested.asn, Some(64500));
         let mut runtime = super::Runtime::default();
         runtime.apply_probe(super::Probe {
+            latency_error: None,
             generation: 1,
             epoch: 1,
             latency: Some(23),
-            ip: Some(info.ip.clone()),
             ip_info: Some(info.clone()),
             error: None,
         });
         runtime.apply_probe(super::Probe {
+            latency_error: None,
             generation: 1,
             epoch: 1,
             latency: None,
-            ip: None,
             ip_info: None,
             error: Some("IP 服务返回 HTTP 503".into()),
         });
@@ -701,10 +849,10 @@ mod tests {
         assert_eq!(runtime.latency, Some(23));
         assert_eq!(runtime.probe_error.as_deref(), Some("IP 服务返回 HTTP 503"));
         runtime.apply_probe(super::Probe {
+            latency_error: None,
             generation: 1,
             epoch: 1,
             latency: Some(42),
-            ip: Some(nested.ip.clone()),
             ip_info: Some(nested.clone()),
             error: None,
         });
@@ -746,7 +894,12 @@ mod tests {
             None,
             None,
         ));
-        let (stream, _) = tokio::time::timeout(Duration::from_secs(1), listener.accept())
+        assert!(
+            tokio::time::timeout(Duration::from_millis(800), listener.accept())
+                .await
+                .is_err()
+        );
+        let (stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
             .await
             .unwrap()
             .unwrap();
@@ -847,7 +1000,10 @@ mod tests {
         )
         .await;
         assert!(outcome.latency.is_some());
-        assert_eq!(outcome.ip.as_deref(), Some("203.0.113.42"));
+        assert_eq!(
+            outcome.ip_info.as_ref().map(|info| info.ip.as_str()),
+            Some("203.0.113.42")
+        );
         assert_eq!(outcome.error, None);
         assert_eq!(server.await.unwrap().len(), 3);
     }

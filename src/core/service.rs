@@ -435,7 +435,7 @@ pub(super) struct Actor {
     pub(super) monitor: watch::Sender<Option<super::monitor::Target>>,
     pub(super) log_target: watch::Sender<Option<super::monitor::Target>>,
     pub(super) control_refresh: watch::Sender<super::monitor::ProbeControl>,
-    pub(super) runtime_warning: Option<String>,
+    pub(super) runtime_warnings: Vec<String>,
     pub(super) deleted_overrides: std::collections::BTreeMap<u64, super::overrides::Deleted>,
     pub(super) deleted_profiles: std::collections::BTreeMap<u64, super::profiles::DeletedProfile>,
     pub(super) system_proxy: crate::system_proxy::Controller,
@@ -490,7 +490,7 @@ impl Actor {
             monitor: watch::channel(None).0,
             log_target: watch::channel(None).0,
             control_refresh: watch::channel(super::monitor::ProbeControl::default()).0,
-            runtime_warning: None,
+            runtime_warnings: Vec::new(),
             system_proxy: crate::system_proxy::Controller::new(paths),
             exit_prepared: false,
             health_failures: 0,
@@ -539,11 +539,6 @@ impl Actor {
         self.snapshot.error_logged = error_logged;
         self.snapshot.resources.refresh_files(&self.paths);
         self.snapshot.core_installed = Some(crate::bootstrap::require_core(&self.paths).is_ok());
-        let mut notices = Vec::new();
-        if let Some(notice) = crate::bootstrap::geodata_notice(&self.paths) {
-            notices.push(notice);
-        }
-        self.snapshot.notice = (!notices.is_empty()).then(|| notices.join("\n"));
         if let Some(preferences) = &self.snapshot.preferences
             && let Ok(tun) = crate::configuration::tun::project(preferences.native())
         {
@@ -561,22 +556,18 @@ impl Actor {
         if phase != Phase::Ready {
             self.snapshot.version = None;
         }
-        if let Some(warning) = &self.runtime_warning {
-            notices.push(warning.clone());
-            self.snapshot.notice = Some(notices.join("\n"));
-        }
-        let disconnect = [
-            self.service_disconnect.as_deref(),
-            self.core_disconnect.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n");
-        if !disconnect.is_empty() {
-            notices.push(disconnect);
-            self.snapshot.notice = Some(notices.join("\n"));
-        }
+        // First launch installs the bundled databases during preparation.
+        let geodata = if phase == Phase::Preparing {
+            None
+        } else {
+            crate::bootstrap::geodata_notice(&self.paths)
+        };
+        self.snapshot.notices = geodata
+            .into_iter()
+            .chain(self.runtime_warnings.iter().cloned())
+            .chain(self.service_disconnect.clone())
+            .chain(self.core_disconnect.clone())
+            .collect();
         self.sync_monitor();
         if phase == Phase::Ready && self.running.is_some() {
             self.queue_provider_sync();
@@ -722,6 +713,8 @@ impl Actor {
         }
         self.snapshot.progress = None;
         self.publish(self.snapshot.phase, self.snapshot.error.clone());
+        // Avoid consuming an overdue first tick immediately after startup.
+        health.reset();
         let mut autostart_query: Option<AutostartQuery> = None;
         let mut provider_task: Option<ProviderSyncTask> = None;
         loop {
@@ -798,7 +791,7 @@ impl Actor {
                     self.snapshot.operation_module=Some(if matches!(&request.command,Command::Profiles(_)) {"profiles"} else if matches!(&request.command,Command::Overrides(_)|Command::ScriptLogs(_)){"overrides"}else {"core"});
                     self.snapshot.information=None;
                     self.snapshot.recovery=None;
-                    self.runtime_warning=None;
+                    self.runtime_warnings.clear();
                     let chain_candidates=matches!(&request.command,Command::ChainCandidates);
                     let update_shutdown = shutdown.clone();
                     let operation = async {
@@ -897,7 +890,7 @@ impl Actor {
                                     root["proxies"]=serde_yaml_ng::Value::Sequence(definitions.into_values().collect());
                                     self.snapshot.chain_sources=sources;
                                     self.snapshot.runtime_yaml=Some(serde_yaml_ng::to_string(&root).map_err(|error| crate::logging::diagnostic_error("无法编码链式候选配置", error))?);
-                                    if !errors.is_empty(){self.runtime_warning=Some(crate::failure::join(&errors));}
+                                    self.runtime_warnings.extend(errors);
                                 }
                                 Ok(())
                             },
@@ -939,13 +932,10 @@ impl Actor {
                     self.snapshot.operation_active=false;
                     self.snapshot.progress=None;
                     if let Err(error) = result {
-                        if matches!(&request.command, Command::Resources) {
-                            log::error!("外部资源获取失败");
-                            log::trace!("外部资源获取失败，原因 {error}");
-                        } else if self.snapshot.operation_committed {
-                            log::error!("{error}（{operation_name}，部分更改已提交）");
+                        if self.snapshot.operation_committed {
+                            log::error!("{error}（部分更改已提交）");
                         } else {
-                            log::error!("{error}（{operation_name}）");
+                            log::error!("{error}");
                         }
                         // Preparation failure must preserve an existing ready child.
                         let phase = if matches!(&request.command, Command::Gist(_) | Command::LocalBackup(_) | Command::AppUpdate(_) | Command::Diagnostics(_)) { self.snapshot.phase } else if self.running.is_some() && self.snapshot.phase == Phase::Ready { Phase::Ready } else { Phase::Failed };
@@ -1020,12 +1010,23 @@ impl Actor {
                             };
                             if let Err(error) = refreshed { self.publish(self.snapshot.phase, Some(error)); }
                         }
-                        let restored = tokio::select! {
-                            biased;
-                            _ = shutdown.changed() => break,
-                            result = self.settle_proxy_selections() => result,
-                        };
-                        if let Err(error) = restored { self.publish(Phase::Ready, Some(error)); }
+                        if self.selection_recovery.is_some() {
+                            let restored = tokio::select! {
+                                biased;
+                                _ = shutdown.changed() => break,
+                                result = self.settle_proxy_selections() => result,
+                            };
+                            if self.selection_recovery.is_none() {
+                                self.control_refresh.send_modify(|control| {
+                                    control.selections_pending = false;
+                                    control.proxies = control.proxies.wrapping_add(1);
+                                });
+                                match restored {
+                                    Ok(()) => log::info!("节点选择已恢复"),
+                                    Err(error) => self.publish(Phase::Ready, Some(error)),
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1056,10 +1057,6 @@ impl Actor {
             _ => Ok(()),
         };
         let result = result.and(recovered);
-        if let Err(error) = &result {
-            self.publish(Phase::Failed, Some(format!("退出清理失败：{error}")));
-            log::error!("退出时无法确认应用内核进程已结束：{error}");
-        }
         if let Some(query) = autostart_query {
             let _ = query.task.await;
         }
@@ -1361,11 +1358,7 @@ impl Actor {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|error| {
-                log::error!(
-                    "启动内核校验进程失败：{}",
-                    crate::logging::error_chain(&error)
-                );
-                format!("无法启动内核校验：{}", error.kind())
+                format!("无法启动内核校验：{}", crate::logging::error_chain(&error))
             })?;
         let pipe_suppressed = Default::default();
         let captured = match (validator.stdout.take(), validator.stderr.take()) {
@@ -1988,15 +1981,8 @@ impl Actor {
                 // did not commit. Restore the approved copy on either outcome.
                 service_publication_attempted = true;
                 let warnings = super::privileged::publish_core(&self.paths).await?;
-                if !warnings.is_empty() {
-                    self.runtime_warning = Some(
-                        warnings
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join("；"),
-                    );
-                }
+                self.runtime_warnings
+                    .extend(warnings.iter().map(ToString::to_string));
             }
             launch.use_executable(managed);
             self.start_prepared(launch).await?;
@@ -2269,16 +2255,9 @@ impl Actor {
             _ => super::privileged::manage(&self.paths).await,
         };
         self.snapshot.service_state = super::privileged::probe().await;
-        if let Ok(warnings) = &operation
-            && !warnings.is_empty()
-        {
-            self.runtime_warning = Some(
-                warnings
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("；"),
-            );
+        if let Ok(warnings) = &operation {
+            self.runtime_warnings
+                .extend(warnings.iter().map(ToString::to_string));
         }
         if let Err(cause) = operation {
             let restored = if let Some(previous) = previous {
@@ -2604,10 +2583,7 @@ impl Actor {
                     proxy.is_ok()
                 );
                 if let Err(error) = proxy {
-                    self.runtime_warning = Some(match self.runtime_warning.take() {
-                        Some(previous) => format!("{previous}；{error}"),
-                        None => error,
-                    });
+                    self.runtime_warnings.push(error);
                 }
                 Ok(())
             }
@@ -2739,10 +2715,7 @@ impl Actor {
             script.is_ok()
         );
         if let Err(error) = script {
-            self.runtime_warning = Some(match self.runtime_warning.take() {
-                Some(previous) => format!("{previous}；{error}"),
-                None => error,
-            });
+            self.runtime_warnings.push(error);
         }
         let started = self.start().await;
         log::debug!(
@@ -2782,10 +2755,7 @@ impl Actor {
     ) {
         let actual = result.unwrap_or_else(|error| Err(format!("自启动状态协调任务异常：{error}")));
         if let Err(error) = &actual {
-            self.runtime_warning = Some(match self.runtime_warning.take() {
-                Some(previous) => format!("{previous}；{error}"),
-                None => error.clone(),
-            });
+            self.runtime_warnings.push(error.clone());
         }
         self.snapshot.autostart = Some(actual);
     }
@@ -2842,11 +2812,7 @@ impl Actor {
                 .stderr(std::process::Stdio::piped())
                 .spawn()
                 .map_err(|error| {
-                    log::error!(
-                        "启动 Mihomo 进程失败：{}",
-                        crate::logging::error_chain(&error)
-                    );
-                    format!("无法启动 Mihomo：{}", error.kind())
+                    format!("无法启动 Mihomo：{}", crate::logging::error_chain(&error))
                 })?;
             let pipe_suppressed = Default::default();
             let captured = match (child.stdout.take(), child.stderr.take()) {
@@ -2947,6 +2913,8 @@ impl Actor {
                     "Provider 缓存同步已安排在 15 秒后，代次 {}",
                     self.snapshot.generation
                 );
+                // A responsive control socket does not mean provider groups have settled.
+                tokio::time::sleep(Duration::from_secs(2)).await;
                 let selections_started = Instant::now();
                 let selections = self.restore_all_selections().await;
                 log::debug!(
@@ -2956,7 +2924,7 @@ impl Actor {
                     selections.is_ok()
                 );
                 if let Err(error) = selections {
-                    self.runtime_warning = Some(format!("内核已就绪；节点选择恢复失败：{error}"));
+                    self.runtime_warnings.push(error);
                 }
                 Ok(())
             }
@@ -3027,11 +2995,7 @@ impl Actor {
                     continue;
                 }
                 if let Some(status) = running.child.try_wait().map_err(|error| {
-                    log::error!(
-                        "检查内核进程状态失败：{}",
-                        crate::logging::error_chain(&error)
-                    );
-                    format!("无法检查内核进程：{}", error.kind())
+                    format!("无法检查内核进程：{}", crate::logging::error_chain(&error))
                 })? {
                     return Err(format!("内核在 API 就绪前退出（{status}）"));
                 }

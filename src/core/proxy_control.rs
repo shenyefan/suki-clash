@@ -14,15 +14,15 @@ impl Actor {
     pub(super) async fn restore_all_selections(&mut self) -> Result<(), String> {
         let mut failures = Vec::new();
         if let Err(error) = self.restore_proxy_selections().await {
-            failures.push(("节点选择", error));
+            failures.push(("恢复节点选择", error));
         }
         if let Err(error) = self.restore_chain_selection().await {
-            failures.push(("代理链", error));
+            failures.push(("恢复代理链", error));
         }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(crate::failure::scoped(failures))
+        match failures.as_slice() {
+            [] => Ok(()),
+            [(action, cause)] => Err(format!("{action}：{cause}")),
+            _ => Err(crate::failure::scoped(failures)),
         }
     }
 
@@ -122,6 +122,10 @@ impl Actor {
                 .send_if_modified(|current| current.take().is_some());
             return;
         }
+        let pending = self.selection_recovery.is_some();
+        self.control_refresh.send_if_modified(|control| {
+            std::mem::replace(&mut control.selections_pending, pending) != pending
+        });
         self.monitor.send_if_modified(|current| {
             if current.as_ref().is_some_and(|current| {
                 current.generation == target.generation && current.epoch == target.epoch
@@ -200,8 +204,23 @@ impl Actor {
             ));
         }
         let restored = tokio::time::timeout(remaining, async {
-            let proxies = client.proxies(&[]).await?;
+            // Only defer reads. A timed-out write may already have taken effect.
+            let read = async || match tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                client.proxies(&[]),
+            )
+            .await
+            {
+                Ok(result) => result.map(Some),
+                Err(_) => {
+                    log::debug!("节点选择回读超时，将在下一轮重新确认");
+                    Ok(None)
+                }
+            };
             let mut restored = Vec::new();
+            let Some(proxies) = read().await? else {
+                return Ok(restored);
+            };
             for (group, node) in &recovery.pending {
                 // A cold provider may not have published the group or member yet.
                 if !proxies.selectable(group, node) {
@@ -209,7 +228,10 @@ impl Actor {
                 }
                 if !proxies.confirms_selection(group, node) {
                     client.select_proxy(group, Some(node)).await?;
-                    if !client.proxies(&[]).await?.confirms_selection(group, node) {
+                    let Some(actual) = read().await? else {
+                        break;
+                    };
+                    if !actual.confirms_selection(group, node) {
                         return Err("内核未确认保存的节点选择，已停止本次恢复".into());
                     }
                 }

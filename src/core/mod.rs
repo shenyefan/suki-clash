@@ -137,7 +137,7 @@ pub(crate) struct Snapshot {
     error: Option<String>,
     error_logged: bool,
     recovery: Option<Recovery>,
-    notice: Option<String>,
+    notices: Vec<String>,
     profile: Option<crate::configuration::ProfileIdentity>,
     pub(crate) startup_groups: Option<std::sync::Arc<[crate::proxies::ProxyGroup]>>,
     preferences: Option<Preferences>,
@@ -162,6 +162,16 @@ pub(crate) struct Snapshot {
     system_proxy: crate::system_proxy::Observation,
 }
 impl Snapshot {
+    fn new_notices(&self, previous: &[String]) -> Option<String> {
+        let mut new = Vec::new();
+        for message in &self.notices {
+            if !previous.contains(message) && !new.contains(&message.as_str()) {
+                new.push(message.as_str());
+            }
+        }
+        (!new.is_empty()).then(|| new.join("\n"))
+    }
+
     pub(crate) fn preparing() -> Self {
         Self {
             phase: Phase::Preparing,

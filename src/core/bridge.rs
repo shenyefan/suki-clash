@@ -205,7 +205,7 @@ pub(crate) fn attach_window(window: &Window, cx: &mut App) {
         first.then(|| {
             (
                 this.snapshot.error.clone(),
-                this.snapshot.notice.clone(),
+                this.snapshot.new_notices(&[]),
                 this.snapshot.recovery,
             )
         })
@@ -341,17 +341,12 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                             {
                                 errors.push(("ERROR", "statistics", error.clone()));
                             }
-                            if runtime.probe_error != this.runtime.probe_error
-                                && let Some(error) = &runtime.probe_error
-                            {
-                                log::trace!(target: "statistics", "出口信息获取失败，原因 {error}");
-                                if this.runtime.probe_error.is_none() {
-                                    errors.push((
-                                        "WARNING",
-                                        "statistics",
-                                        "出口信息获取失败".to_owned(),
-                                    ));
-                                }
+                            let (warning, recovered) = runtime.probe_changes(&this.runtime);
+                            if let Some(warning) = warning {
+                                errors.push(("WARNING", "statistics", warning));
+                            }
+                            if let Some(message) = recovered {
+                                crate::integration::announce_module("INFO", "statistics", message, cx);
                             }
                             if runtime.icons.error != this.runtime.icons.error
                                 && let Some(error) = &runtime.icons.error
@@ -458,18 +453,9 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                                     )
                                 })
                                 .or_else(|| {
-                                    (snapshot.notice != this.snapshot.notice)
-                                        .then(|| {
-                                            snapshot.notice.as_ref().map(|notice| {
-                                                (
-                                                    "WARNING",
-                                                    notice.clone(),
-                                                    this.notification_window,
-                                                    false,
-                                                )
-                                            })
-                                        })
-                                        .flatten()
+                                    snapshot.new_notices(&this.snapshot.notices).map(|notice| {
+                                        ("WARNING", notice, this.notification_window, false)
+                                    })
                                 })
                                 .or_else(|| {
                                     (snapshot.information != this.snapshot.information
@@ -1227,6 +1213,21 @@ mod startup_notice_tests {
         crate::integration::finish_test_services(cx);
     }
 
+    #[test]
+    fn changing_one_notice_does_not_repeat_another() {
+        let mut state = super::Snapshot {
+            notices: vec!["缺少资源".into(), "服务断开".into(), "服务断开".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            state.new_notices(&["缺少资源".into()]).as_deref(),
+            Some("服务断开")
+        );
+        let previous = state.notices.clone();
+        state.notices.truncate(1);
+        assert!(state.new_notices(&previous).is_none());
+    }
+
     #[gpui_kit::test]
     fn first_window_reports_missing_core_and_geodata_once_each(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
@@ -1241,8 +1242,10 @@ mod startup_notice_tests {
             cx.set_reduce_motion(true);
             super::controller(cx).update(cx, |owner, _| {
                 owner.snapshot.error = Some("未安装 Mihomo，请前往「内核」下载内核。".into());
-                owner.snapshot.notice =
-                    Some("缺少 geoip.dat；启动时自动下载，失败请检查网络。".into());
+                owner
+                    .snapshot
+                    .notices
+                    .push("缺少 geoip.dat；启动时自动下载，失败请检查网络。".into());
             });
         });
         let (window, _) =
