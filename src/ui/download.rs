@@ -119,9 +119,8 @@ mod tests {
             super::super::notifications::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (window, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (window, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         let (toast, note) = window
             .update(cx, |_, window, cx| {
                 let toast = DownloadToast::show("下载内核", 0, None, window, cx);

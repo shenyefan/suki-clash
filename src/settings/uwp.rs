@@ -266,9 +266,8 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         let old = cx
             .update_window(handle, |_, window, cx| {
                 let editor = Editor::show(Vec::new(), window, cx);
@@ -301,9 +300,8 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         cx.update_window(handle, |_, window, cx| {
             let editor = Editor::show(Vec::new(), window, cx);
             editor.update(cx, |this, cx| {

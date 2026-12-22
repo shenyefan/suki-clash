@@ -543,8 +543,8 @@ mod tests {
             crate::ui::notifications::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, editor) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, editor) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 cx.new(|cx| {
                     Configuration::new(
                         State {
@@ -555,9 +555,7 @@ mod tests {
                         cx,
                     )
                 })
-            })
-            .unwrap()
-        });
+            });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("gist-age-generate").visible());
@@ -600,9 +598,8 @@ mod tests {
             crate::ui::notifications::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         let history = cx
             .update_window(handle, |_, window, cx| {
                 let history = cx.new(|_| History {

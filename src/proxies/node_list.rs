@@ -747,17 +747,22 @@ mod motion_tests {
             cx.set_reduce_motion(true);
             crate::integration::init(service, None, cx);
         });
-        let (handle, page) = cx.update(|cx| {
-            let names = (0..90).map(|i| format!("node-{i}")).collect::<Vec<_>>();
-            let mut entries = serde_json::Map::new();
-            for name in &names {
-                entries.insert(name.clone(), serde_json::json!({"name": name, "type": "Shadowsocks"}));
-            }
-            entries.insert("group".into(), serde_json::json!({"name": "group", "type": "Selector", "all": names, "now": "node-40"}));
-            let proxies = crate::proxies::runtime::Proxies::parse(
-                &serde_json::to_vec(&serde_json::json!({"proxies": entries})).unwrap(), &["group".into()]
-            ).unwrap();
-            let session = cx.new(|_| {
+        let names = (0..90).map(|i| format!("node-{i}")).collect::<Vec<_>>();
+        let mut entries = serde_json::Map::new();
+        for name in &names {
+            entries.insert(
+                name.clone(),
+                serde_json::json!({"name": name, "type": "Shadowsocks"}),
+            );
+        }
+        entries.insert("group".into(), serde_json::json!({"name": "group", "type": "Selector", "all": names, "now": "node-40"}));
+        let proxies = crate::proxies::runtime::Proxies::parse(
+            &serde_json::to_vec(&serde_json::json!({"proxies": entries})).unwrap(),
+            &["group".into()],
+        )
+        .unwrap();
+        let session = cx.update(|cx| {
+            cx.new(|_| {
                 Session::fixture(
                     crate::core::Snapshot::ready_with_providers(
                         crate::core::ProviderKind::Proxies,
@@ -771,20 +776,19 @@ mod motion_tests {
                         ..Default::default()
                     },
                 )
-            });
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1000.), px(640.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| ProxiesPage::new(session, window, cx)),
-            )
-            .unwrap()
+            })
         });
+        let (handle, page) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1000.), px(640.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| cx.new(|cx| ProxiesPage::new(session, window, cx)),
+        );
         for compact in [false, true] {
             cx.update_window(handle, |_, window, cx| {
                 page.update(cx, |page, cx| {
@@ -871,13 +875,18 @@ mod motion_tests {
             gpui_kit::init(cx);
             crate::integration::init(service, None, cx);
         });
-        let (handle, session) = cx.update(|cx| {
-            let session = cx.new(|_| Session::default());
-            let state = session.clone();
-            let (handle, _) = gpui_kit::open_window(WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(Default::default(), size(px(1100.), px(900.))))),
+        let session = cx.update(|cx| cx.new(|_| Session::default()));
+        let state = session.clone();
+        let (handle, _) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1100.), px(900.)),
+                ))),
                 ..Default::default()
-            }, cx, |window, cx| {
+            },
+            move |window, cx| {
                 cx.new(|cx| {
                     let mut page = ProxiesPage::new(state, window, cx);
                     let proxies = crate::proxies::runtime::Proxies::parse(br#"{"proxies":{"g":{"name":"g","type":"Selector","all":["DIRECT","missing"]},"DIRECT":{"name":"DIRECT","type":"Direct"}}}"#, &[]).unwrap();
@@ -887,9 +896,8 @@ mod motion_tests {
                     page.refresh_list(window, cx);
                     page
                 })
-            }).unwrap();
-            (handle, session)
-        });
+            },
+        );
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -919,23 +927,19 @@ mod motion_tests {
             gpui_kit::init(cx);
             crate::integration::init(service, None, cx);
         });
-        let (handle, session, page) = cx.update(|cx| {
-            let session = cx.new(|_| Session::default());
-            let state = session.clone();
-            let (handle, page) = gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1100.), px(900.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| ProxiesPage::new(state, window, cx)),
-            )
-            .unwrap();
-            (handle, session, page)
-        });
+        let session = cx.update(|cx| cx.new(|_| Session::default()));
+        let state = session.clone();
+        let (handle, page) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1100.), px(900.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| cx.new(|cx| ProxiesPage::new(state, window, cx)),
+        );
         cx.update_window(handle, |_, _, cx| {
             page.update(cx, |page, _| {
                 page.group_filter.insert("removed".into());
@@ -992,45 +996,42 @@ mod motion_tests {
             crate::integration::init(service, None, cx);
             cx.set_reduce_motion(false);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1100.), px(900.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let session = cx.new(|_| Session::default());
-                    cx.new(|cx| {
-                        let mut page = ProxiesPage::new(session, window, cx);
-                        page.groups = crate::proxies::model::sample_groups();
-                        page.card_focus = page
-                            .groups
-                            .iter()
-                            .flat_map(|group| {
-                                group
-                                    .visible_nodes(
-                                        "",
-                                        false,
-                                        crate::proxies::model::SortOrder::Default,
-                                        false,
-                                    )
-                                    .into_iter()
-                                    .map(|node| ((group.id(), node.id()), cx.focus_handle()))
-                                    .collect::<Vec<_>>()
-                            })
-                            .collect();
-                        page.expanded.insert("proxy".into());
-                        page.refresh_list(window, cx);
-                        page
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, _) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1100.), px(900.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let session = cx.new(|_| Session::default());
+                cx.new(|cx| {
+                    let mut page = ProxiesPage::new(session, window, cx);
+                    page.groups = crate::proxies::model::sample_groups();
+                    page.card_focus = page
+                        .groups
+                        .iter()
+                        .flat_map(|group| {
+                            group
+                                .visible_nodes(
+                                    "",
+                                    false,
+                                    crate::proxies::model::SortOrder::Default,
+                                    false,
+                                )
+                                .into_iter()
+                                .map(|node| ((group.id(), node.id()), cx.focus_handle()))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect();
+                    page.expanded.insert("proxy".into());
+                    page.refresh_list(window, cx);
+                    page
+                })
+            },
+        );
         cx.run_until_parked();
         let initial = cx
             .update_window(handle, |_, w, cx| {

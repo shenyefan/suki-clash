@@ -325,13 +325,11 @@ mod tests {
             gpui_kit::init(cx);
             crate::integration::init(service, None, cx);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(crate::session::Session::new);
                 cx.new(|cx| SettingsPage::new(SettingsKind::Tun, session, window, cx))
-            })
-            .unwrap()
-        });
+            });
         cx.run_until_parked();
         handle
             .update(cx, |_, window, cx| {

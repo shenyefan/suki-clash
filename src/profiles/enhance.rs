@@ -1743,9 +1743,8 @@ mod ui_tests {
             crate::integration::init(service, None, cx);
             gpui_kit::init(cx);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         cx.update_window(handle, |_, window, cx| {
             let mut document = Document::new(90002, DocumentKind::Profile);
             document.content = "rules: []".into();
@@ -1771,9 +1770,8 @@ mod ui_tests {
     ) {
         use gpui_kit::component::searchable_list::SearchableListItem as _;
         cx.update(gpui_kit::init);
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         cx.update_window(handle, |_,window,cx| {
             let original = serde_yaml_ng::from_str("name: group\ntype: url-test\nuse: [provider]\nurl: https://example.test/check\ninterval: 300\ntimeout: 5000\ninclude-all-providers: true\nfilter: HK\nexclude-type: Direct|Reject\ncustom-field: {kept: true}\n").unwrap();
             let editor = cx.new(|cx|super::EntryEditor::new(2,Some(original),window,cx));
@@ -1807,9 +1805,8 @@ mod ui_tests {
             crate::integration::init(service, None, cx);
             gpui_kit::init(cx);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         cx.update_window(handle,|_,window,cx|{
             let mut document=Document::new(99801,DocumentKind::Profile);
             document.content="proxies: [{name: one, type: direct}, {name: removed, type: direct}]\nproxy-groups: [{name: group, type: select}]\nproxy-providers: {provider: {type: inline, payload: []}}".into();
@@ -1826,9 +1823,8 @@ mod ui_tests {
     #[gpui_kit::test]
     fn composite_rule_and_secret_forms_keep_unedited_content(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         cx.update_window(handle, |_, window, cx| {
             for rule in [
                 "AND,((DOMAIN,example.com),(NETWORK,TCP)),DIRECT",
@@ -1887,20 +1883,17 @@ mod ui_tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(960.), px(640.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| Host),
-            )
-            .unwrap()
-        });
+        let (handle, _) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(960.), px(640.)),
+                ))),
+                ..Default::default()
+            },
+            move |_, cx| cx.new(|_| Host),
+        );
         cx.update_window(handle, |_, window, cx| {
             let mut document = Document::new(90001, DocumentKind::Profile);
             document.content = format!(

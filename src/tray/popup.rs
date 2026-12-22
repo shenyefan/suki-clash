@@ -476,30 +476,27 @@ mod tests {
                 cx,
             );
         });
-        let (handle, panel) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1000.), px(700.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let main = window.window_handle();
-                    cx.new(|cx| {
-                        Panel::new(
-                            main,
-                            Bounds::new(point(px(900.), px(0.)), size(px(24.), px(24.))),
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, panel) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1000.), px(700.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let main = window.window_handle();
+                cx.new(|cx| {
+                    Panel::new(
+                        main,
+                        Bounds::new(point(px(900.), px(0.)), size(px(24.), px(24.))),
+                        window,
+                        cx,
+                    )
+                })
+            },
+        );
         cx.run_until_parked();
         let original = cx
             .update_window(handle, |_, window, cx| {

@@ -151,9 +151,8 @@ mod tests {
             init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         handle
             .update(cx, |_, window, cx| {
                 push(window, Notification::info("普通消息"), cx);
@@ -189,9 +188,8 @@ mod tests {
             init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Host)).unwrap()
-        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |_, cx| cx.new(|_| Host));
         let attempts = Rc::new(Cell::new(0));
         let calls = attempts.clone();
         handle
@@ -236,20 +234,17 @@ mod tests {
             cx.set_reduce_motion(true);
             Theme::update(cx, |theme| theme.notification.placement = Anchor::TopCenter);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1100.), px(800.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| Host),
-            )
-            .unwrap()
-        });
+        let (handle, _) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1100.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            move |_, cx| cx.new(|_| Host),
+        );
         let clicks = Rc::new(Cell::new(0));
         let count = clicks.clone();
         cx.update_window(handle, |_, window, cx| {

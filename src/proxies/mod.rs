@@ -411,16 +411,12 @@ mod tests {
             gpui_kit::init(cx);
             crate::integration::init(service, None, cx);
         });
-        let (handle, session, page) = cx.update(|cx| {
-            let session = cx.new(|_| Session::default());
-            let state = session.clone();
-            let (handle, page) =
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| ProxiesPage::new(state, window, cx))
-                })
-                .unwrap();
-            (handle, session, page)
-        });
+        let session = cx.update(|cx| cx.new(|_| Session::default()));
+        let state = session.clone();
+        let (handle, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
+                cx.new(|cx| ProxiesPage::new(state, window, cx))
+            });
         let proxies = runtime::Proxies::parse(
             br#"{"proxies":{"outer":{"name":"outer","type":"Selector","all":["inner"],"now":"inner"},"inner":{"name":"inner","type":"Selector","all":["DIRECT"],"now":"DIRECT"},"GLOBAL":{"name":"GLOBAL","type":"Selector","all":["outer"],"now":"outer"},"DIRECT":{"name":"DIRECT","type":"Direct"}}}"#,
             &["outer".into(), "inner".into()],

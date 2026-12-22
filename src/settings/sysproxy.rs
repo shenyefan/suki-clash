@@ -203,16 +203,14 @@ mod tests {
         });
         let retained = Rc::new(RefCell::new(None));
         let created = retained.clone();
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(crate::session::Session::new);
                 let page =
                     cx.new(|cx| SettingsPage::new(SettingsKind::SysProxy, session, window, cx));
                 *created.borrow_mut() = Some(page.clone());
                 cx.new(|cx| Root::new(page, window, cx))
-            })
-            .unwrap()
-        });
+            });
         let page = retained.borrow_mut().take().unwrap();
         handle
             .update(cx, |_, window, _| window.activate_window())

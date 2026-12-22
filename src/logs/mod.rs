@@ -334,12 +334,10 @@ mod tests {
         });
         let settings_path = crate::preferences::app::path(&paths);
         let saved = std::fs::read(&settings_path).unwrap();
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 cx.new(|cx| LogsPage::new(window, cx))
-            })
-            .unwrap()
-        });
+            });
         handle
             .update(cx, |_, window, cx| {
                 page.update(cx, |page, cx| {
@@ -430,12 +428,10 @@ mod tests {
             crate::integration::init(service, None, cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 cx.new(|cx| LogsPage::new(window, cx))
-            })
-            .unwrap()
-        });
+            });
         handle
             .update(cx, |_, window, cx| {
                 page.update(cx, |page, cx| page.set_visible(false, window, cx));
@@ -496,20 +492,17 @@ mod tests {
             crate::integration::init(service, None, cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1400.), px(800.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| LogsPage::new(window, cx)),
-            )
-            .unwrap()
-        });
+        let (handle, page) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1400.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| cx.new(|cx| LogsPage::new(window, cx)),
+        );
         cx.executor().advance_clock(Duration::from_millis(160));
         cx.run_until_parked();
         cx.update_window(handle, |_, w, cx| {

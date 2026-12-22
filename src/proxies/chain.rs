@@ -770,27 +770,24 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, editor) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1000.), px(650.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let session = cx.new(|_| crate::session::Session::default());
-                    cx.new(|cx| {
-                        let mut editor = ChainEditor::new(session, configuration(), window, cx);
-                        editor.nodes = vec!["a".into(), "b".into(), "c".into()];
-                        editor
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, editor) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1000.), px(650.)),
+                ))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let session = cx.new(|_| crate::session::Session::default());
+                cx.new(|cx| {
+                    let mut editor = ChainEditor::new(session, configuration(), window, cx);
+                    editor.nodes = vec!["a".into(), "b".into(), "c".into()];
+                    editor
+                })
+            },
+        );
         cx.update_window(handle,|_,window,cx| {
             window.render_frame(cx);
             let row=window.find("chain-node-a").bounds();let delete=window.find("chain-remove-a").bounds();

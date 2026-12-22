@@ -86,40 +86,37 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         cx.update(gpui_kit::init);
-        let (window, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1200.), px(900.)),
-                    ))),
+        let (window, _) = crate::ui::test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(900.)),
+                ))),
+                ..Default::default()
+            },
+            move |_, cx| {
+                let runtime = crate::core::Runtime {
+                    connected: true,
+                    statistics: crate::overview::statistics::Summary {
+                        upload_rate: Some(1024),
+                        download_rate: Some(2048),
+                        rates: vec![crate::overview::statistics::Point {
+                            time: "12:00:00".into(),
+                            upload: 1024,
+                            download: 2048,
+                        }],
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    let runtime = crate::core::Runtime {
-                        connected: true,
-                        statistics: crate::overview::statistics::Summary {
-                            upload_rate: Some(1024),
-                            download_rate: Some(2048),
-                            rates: vec![crate::overview::statistics::Point {
-                                time: "12:00:00".into(),
-                                upload: 1024,
-                                download: 2048,
-                            }],
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    };
-                    let session = cx.new(|_| Session {
-                        runtime: std::sync::Arc::new(runtime),
-                        ..Default::default()
-                    });
-                    cx.new(|cx| crate::overview::Overview::new(session, cx))
-                },
-            )
-            .unwrap()
-        });
+                };
+                let session = cx.new(|_| Session {
+                    runtime: std::sync::Arc::new(runtime),
+                    ..Default::default()
+                });
+                cx.new(|cx| crate::overview::Overview::new(session, cx))
+            },
+        );
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);

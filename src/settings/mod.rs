@@ -787,13 +787,11 @@ mod tests {
             crate::core::init_unavailable("虚拟网卡未就绪：adapter not ready".into(), cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(Session::new);
                 cx.new(|cx| SettingsPage::new(SettingsKind::Core, session, window, cx))
-            })
-            .unwrap()
-        });
+            });
         for _ in 0..2 {
             handle
                 .update(cx, |_, window, cx| {
@@ -826,13 +824,11 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(Session::new);
                 cx.new(|cx| SettingsPage::new(SettingsKind::Resources, session, window, cx))
-            })
-            .unwrap()
-        });
+            });
         cx.run_until_parked();
         handle
             .update(cx, |_, window, cx| {
@@ -908,17 +904,15 @@ mod tests {
                 assert_eq!(state.read(cx).value(), "25");
             })
             .unwrap();
-        let (core_window, core_page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (core_window, core_page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(Session::new);
                 cx.new(|cx| {
                     let mut page = SettingsPage::new(SettingsKind::Core, session, window, cx);
                     page.runtime_tab = 1;
                     page
                 })
-            })
-            .unwrap()
-        });
+            });
         core_window
             .update(cx, |_, window, cx| {
                 window.render_frame(cx);
@@ -984,30 +978,26 @@ mod provider_layout_tests {
                 let bytes = serde_json::to_vec(&serde_json::json!({"providers":entries})).unwrap();
                 let core = crate::core::Snapshot::ready_with_providers(kind, &bytes).unwrap();
                 let height = if count == 2 { 600. } else { 1000. };
-                let (handle, page) = cx.update(|cx| {
-                    gpui_kit::open_window(
-                        WindowOptions {
-                            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                                Default::default(),
-                                size(px(1100.), px(height)),
-                            ))),
-                            ..Default::default()
-                        },
-                        cx,
-                        |window, cx| {
-                            let session = cx.new(|_| {
-                                crate::session::Session::fixture(core, Default::default())
-                            });
-                            cx.new(|cx| {
-                                let mut page =
-                                    SettingsPage::new(SettingsKind::Resources, session, window, cx);
-                                page.runtime_tab = tab;
-                                page
-                            })
-                        },
-                    )
-                    .unwrap()
-                });
+                let (handle, page) = crate::ui::test_window(
+                    cx,
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1100.), px(height)),
+                        ))),
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        let session =
+                            cx.new(|_| crate::session::Session::fixture(core, Default::default()));
+                        cx.new(|cx| {
+                            let mut page =
+                                SettingsPage::new(SettingsKind::Resources, session, window, cx);
+                            page.runtime_tab = tab;
+                            page
+                        })
+                    },
+                );
                 cx.run_until_parked();
                 cx.update_window(handle, |_, window, cx| {
                     window.render_frame(cx);
@@ -1069,23 +1059,20 @@ mod yaml_layout_tests {
             cx.set_reduce_motion(true);
         });
         for kind in [SettingsKind::Dns, SettingsKind::Sniffer] {
-            let (window, page) = cx.update(|cx| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            Default::default(),
-                            size(px(1100.), px(800.)),
-                        ))),
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        let session = cx.new(Session::new);
-                        cx.new(|cx| SettingsPage::new(kind, session, window, cx))
-                    },
-                )
-                .unwrap()
-            });
+            let (window, page) = crate::ui::test_window(
+                cx,
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Default::default(),
+                        size(px(1100.), px(800.)),
+                    ))),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    let session = cx.new(Session::new);
+                    cx.new(|cx| SettingsPage::new(kind, session, window, cx))
+                },
+            );
             cx.run_until_parked();
             window
                 .update(cx, |_, window, cx| {

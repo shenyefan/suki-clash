@@ -394,13 +394,11 @@ mod tests {
             crate::integration::init(service, None, cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (handle, page) =
+            crate::ui::test_window(cx, WindowOptions::default(), move |window, cx| {
                 let session = cx.new(Session::new);
                 cx.new(|cx| SettingsPage::new(SettingsKind::Core, session, window, cx))
-            })
-            .unwrap()
-        });
+            });
         for query in ["版本", "状态"] {
             handle
                 .update(cx, |_, window, cx| {
