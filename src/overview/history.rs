@@ -325,8 +325,9 @@ mod tests {
         }
     }
     fn time(day: u32, hour: u32) -> DateTime<Local> {
+        let today = Local::now();
         Local
-            .with_ymd_and_hms(2026, 11, day, hour, 0, 0)
+            .with_ymd_and_hms(today.year(), today.month(), day, hour, 0, 0)
             .single()
             .unwrap()
     }
@@ -459,12 +460,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut ledger = open(root.path().join("traffic.json")).await;
         let at = Instant::now();
-        let oct = Local
-            .with_ymd_and_hms(2026, 10, 31, 23, 59, 59)
-            .single()
-            .unwrap();
-        ledger.sample(oct - chrono::Duration::seconds(1), at, &fixture(0, 0));
-        ledger.sample(oct, at + Duration::from_secs(1), &fixture(10, 20));
+        let previous = time(1, 0) - chrono::Duration::seconds(1);
+        ledger.sample(previous - chrono::Duration::seconds(1), at, &fixture(0, 0));
+        ledger.sample(previous, at + Duration::from_secs(1), &fixture(10, 20));
         ledger.sample(time(1, 0), at + Duration::from_secs(2), &fixture(30, 60));
         ledger.gap();
         ledger.sample(time(2, 0), at + Duration::from_secs(3), &fixture(30, 60));

@@ -344,8 +344,12 @@ mod tests {
     #[test]
     fn concurrent_feed_is_bounded_and_cursor_is_stable() {
         let feed = Feed::default();
-        for _ in 0..CAPACITY + 3 {
-            feed.publish(Record::program(Level::Debug, "storage", "saved"));
+        for i in 0..CAPACITY + 3 {
+            feed.publish(Record::program(
+                Level::Debug,
+                "storage",
+                &format!("saved {i}"),
+            ));
         }
         let records = feed.since(0);
         assert_eq!(records.len(), CAPACITY / 2);
