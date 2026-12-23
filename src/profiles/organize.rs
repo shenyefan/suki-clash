@@ -152,7 +152,7 @@ impl ProfilesPage {
             self.persist_documents(remaining, active, window, cx, move |this, window, cx| {
                 this.selected.clear();
                 let owner = cx.entity();
-                ui::notifications::push(
+                ui::notifications::action(
                     window,
                     component::notification::Notification::new()
                         .message(format!("已移除 {} 项配置", removed.len()))

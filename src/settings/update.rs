@@ -8,7 +8,7 @@ use gpui_kit::{
         Sizable, WindowExt,
         button::{Button, ButtonVariants},
         link::Link,
-        notification::Notification,
+        notification::NotificationType,
         text::TextView,
     },
     prelude::FluentBuilder as _,
@@ -37,24 +37,29 @@ pub(super) fn open(window: &mut Window, cx: &mut App) {
 
 fn checked(state: State, window: &mut Window, cx: &mut App) {
     if let Some(url) = state.manual_url {
-        ui::notifications::push(
+        ui::notifications::merge(
             window,
-            Notification::info("请前往发布页检查更新").action(move |_, _, _| {
-                let url = url.clone();
-                Button::new("app-update-release-page")
-                    .icon(IconName::ExternalLink)
-                    .outline()
-                    .label("查看发布页")
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-            }),
+            ui::notifications::ToastKey::Link(url.clone()),
+            "请前往发布页检查更新".into(),
             cx,
+            |note| {
+                note.with_type(NotificationType::Info)
+                    .action(move |_, _, _| {
+                        let url = url.clone();
+                        Button::new("app-update-release-page")
+                            .icon(IconName::ExternalLink)
+                            .outline()
+                            .label("查看发布页")
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                    })
+            },
         );
     } else if state.downloaded.is_some() {
         prompt_install(state, window, cx);
     } else if state.available.is_some() {
         show(state, window, cx);
     } else {
-        ui::notifications::push(window, Notification::info("当前已是最新版本"), cx);
+        ui::notifications::push(window, Some(NotificationType::Info), "当前已是最新版本", cx);
     }
 }
 

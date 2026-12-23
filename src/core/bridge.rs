@@ -3,6 +3,7 @@ use super::{Command, Phase, Service, Snapshot};
 use crate::storage::AppPaths;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Entity, Global, Subscription, Task, WeakEntity, Window,
+    component::notification::NotificationType,
 };
 
 pub(crate) struct TunServiceRequired;
@@ -225,7 +226,8 @@ pub(crate) fn attach_window(window: &Window, cx: &mut App) {
                 if let Some(notice) = notice {
                     crate::ui::notifications::push(
                         window,
-                        gpui_kit::component::notification::Notification::warning(notice),
+                        Some(NotificationType::Warning),
+                        notice,
                         cx,
                     );
                 }
@@ -308,7 +310,8 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                             let mut errors = vec![];
                             let statistics_failed =
                                 runtime.error.is_some() || runtime.stream_error.is_some();
-                            let statistics_was_failed = runtime.generation == this.runtime.generation
+                            let statistics_was_failed = runtime.generation
+                                == this.runtime.generation
                                 && runtime.epoch == this.runtime.epoch
                                 && (this.runtime.error.is_some()
                                     || this.runtime.stream_error.is_some());
@@ -346,7 +349,12 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                                 errors.push(("WARNING", "statistics", warning));
                             }
                             if let Some(message) = recovered {
-                                crate::integration::announce_module("INFO", "statistics", message, cx);
+                                crate::integration::announce_module(
+                                    "INFO",
+                                    "statistics",
+                                    message,
+                                    cx,
+                                );
                             }
                             if runtime.icons.error != this.runtime.icons.error
                                 && let Some(error) = &runtime.icons.error
@@ -386,7 +394,10 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                             }
                             let mut runtime = runtime;
                             if runtime.proxy_revision < this.runtime.proxy_revision {
-                                retain_proxy_selection(std::sync::Arc::make_mut(&mut runtime), &this.runtime);
+                                retain_proxy_selection(
+                                    std::sync::Arc::make_mut(&mut runtime),
+                                    &this.runtime,
+                                );
                             }
                             this.runtime = runtime;
                             if let Some(feedback) = &mut this.proxy_feedback
@@ -462,7 +473,12 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                                         || snapshot.request_id != this.snapshot.request_id)
                                         .then(|| {
                                             snapshot.information.as_ref().map(|message| {
-                                                ("INFO", message.clone(), this.notification_window, false)
+                                                (
+                                                    "INFO",
+                                                    message.clone(),
+                                                    this.notification_window,
+                                                    false,
+                                                )
                                             })
                                         })
                                         .flatten()
@@ -492,20 +508,22 @@ fn install(service: Option<Service>, snapshot: Snapshot, cx: &mut App) {
                     match report {
                         Ok(Some((level, message, origin, module, logged))) => cx.update(|cx| {
                             if !logged {
-                                crate::integration::announce_module(level, module, message.clone(), cx);
+                                crate::integration::announce_module(
+                                    level,
+                                    module,
+                                    message.clone(),
+                                    cx,
+                                );
                             }
                             if let Some(window) = origin.or_else(|| cx.active_window()) {
                                 let _ = window.update(cx, |_, window, cx| {
-                                    if level == "ERROR" {
-                                        crate::ui::show_error(message, window, cx);
-                                    } else {
-                                        let note = if level == "WARNING" {
-                                            gpui_kit::component::notification::Notification::warning(message)
-                                        } else {
-                                            gpui_kit::component::notification::Notification::info(message)
-                                        };
-                                        crate::ui::notifications::push(window, note, cx);
-                                    }
+                                    let kind = match level {
+                                        "ERROR" => NotificationType::Error,
+                                        "WARNING" => NotificationType::Warning,
+                                        "SUCCESS" => NotificationType::Success,
+                                        _ => NotificationType::Info,
+                                    };
+                                    crate::ui::notifications::push(window, Some(kind), message, cx);
                                 });
                             }
                         }),

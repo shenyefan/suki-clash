@@ -580,7 +580,7 @@ impl ProfilesPage {
                     self.persist_documents(candidate, active, window, cx, move |_, window, cx| {
                         cx.notify();
                         let owner = cx.entity();
-                        ui::notifications::push(
+                        ui::notifications::action(
                             window,
                             component::notification::Notification::new()
                                 .message(format!("已移除“{}”", document.name))
