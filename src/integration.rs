@@ -227,7 +227,7 @@ pub(crate) fn request_with(
     } else {
         let message = format!("{command}尚未接入实际执行逻辑");
         announce_module("WARNING", "application", message.clone(), cx);
-        ui::notifications::push(window, message, cx);
+        ui::notifications::push(window, None, message, cx);
     }
 }
 

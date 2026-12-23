@@ -381,7 +381,11 @@ mod tests {
                     });
                     let entries: Vec<_> = entries.collect();
                     let mut repeated = entries[4].clone();
-                    page.append(entries, window, cx);
+                    let entries = entries.into_iter().flat_map(|entry| {
+                        let duplicate = (entry.source == 1).then(|| entry.clone());
+                        std::iter::once(entry).chain(duplicate)
+                    });
+                    page.append(entries.collect(), window, cx);
                     let id = page.table.read(cx).delegate().entries[0].id;
                     repeated.time = "2026-11-13T12:00:01+08:00".into();
                     page.append(vec![repeated.clone()], window, cx);
@@ -395,7 +399,7 @@ mod tests {
                     page.append(vec![repeated], window, cx);
                     let row = &page.table.read(cx).delegate().entries[0];
                     assert_eq!(row.id, id);
-                    assert_eq!(page.buffer.entries.len(), 12);
+                    assert_eq!(page.buffer.entries.len(), 17);
                     assert_eq!(row.text(), "2026-11-13T12:00:00+08:00  ERROR  [test]  ERROR\n2026-11-13T12:00:01+08:00  ERROR  [test]  ERROR\n2026-11-13T12:00:02+08:00  ERROR  [test]  ERROR");
                     assert_eq!(row.message, "ERROR");
                     assert_eq!(row.repeat_suffix().as_deref(), Some("（x3）"));
@@ -429,6 +433,7 @@ mod tests {
             page.read_with(cx, |page, cx| {
                 let entries = &page.table.read(cx).delegate().entries;
                 assert_eq!(entries.len(), expected, "{level:?}");
+                assert!(entries.iter().all(|row| row.repeats.len() == 1));
                 assert!(
                     entries
                         .iter()

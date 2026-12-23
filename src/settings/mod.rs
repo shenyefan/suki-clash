@@ -550,7 +550,7 @@ impl SettingsPage {
             let values = crate::integration::read("core", cx);
             if let Some(value) = values.get(key) {
                 cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-                ui::notifications::push(window, "已复制", cx);
+                ui::notifications::push(window, None, "已复制", cx);
             }
             return;
         }
