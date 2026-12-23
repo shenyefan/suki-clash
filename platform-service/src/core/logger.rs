@@ -98,7 +98,7 @@ where
         writeln!(
             writer,
             "{} {level} [{origin}] {}",
-            DeferredNow::new().now().to_rfc3339(),
+            DeferredNow::new().format_rfc3339(),
             message.replace('\n', "\\n").replace('\r', "\\r")
         )
     }
