@@ -7,9 +7,13 @@ pub(crate) struct LogEntry {
     pub(crate) level: String,
     pub(crate) source: usize,
     pub(crate) origin: String,
+    pub(super) repeats: Vec<(u64, String)>,
     pub(crate) message: String,
 }
 impl LogEntry {
+    pub(super) fn repeat_suffix(&self) -> Option<String> {
+        (!self.repeats.is_empty()).then(|| format!("（x{}）", self.repeats.len() + 1))
+    }
     pub(super) fn time_key(&self) -> (Option<chrono::DateTime<chrono::FixedOffset>>, u64) {
         (
             chrono::DateTime::parse_from_rfc3339(&self.time).ok(),
@@ -17,10 +21,19 @@ impl LogEntry {
         )
     }
     pub(super) fn text(&self) -> String {
-        format!(
+        let mut text = format!(
             "{}  {}  [{}]  {}",
             self.time, self.level, self.origin, self.message
-        )
+        );
+        for (_, time) in &self.repeats {
+            use std::fmt::Write;
+            let _ = write!(
+                text,
+                "\n{time}  {}  [{}]  {}",
+                self.level, self.origin, self.message
+            );
+        }
+        text
     }
 }
 
@@ -109,6 +122,7 @@ pub(super) fn initial_entries() -> Vec<LogEntry> {
         level: level.into(),
         source,
         origin: if source == 0 { "mihomo" } else { "application" }.into(),
+        repeats: Vec::new(),
         message: message.into(),
     })
     .collect()

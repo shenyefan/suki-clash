@@ -1149,7 +1149,8 @@ mod startup_notice_tests {
             gpui_kit::base::Root::new(view, window, cx)
         });
         cx.run_until_parked();
-        for (index, origin) in ["titlebar", "tray", "settings"].into_iter().enumerate() {
+        let mut first_toast = None;
+        for origin in ["titlebar", "tray", "settings"] {
             cx.update_window(window.into(), |_, window, cx| {
                 window.click("nav-overview", cx);
             })
@@ -1187,9 +1188,11 @@ mod startup_notice_tests {
                 assert!(!super::controller(cx).read(cx).is_busy());
                 assert_eq!(super::controller(cx).read(cx).snapshot().request_id(), None);
                 assert_ne!(super::controller(cx).read(cx).snapshot().tun(), Some(true));
+                let notes = crate::ui::notifications::current(window, cx);
+                assert_eq!(notes.len(), 1, "{origin}");
                 assert_eq!(
-                    crate::ui::notifications::current(window, cx).len(),
-                    index + 1
+                    &notes[0],
+                    first_toast.get_or_insert_with(|| notes[0].clone())
                 );
             })
             .unwrap();
