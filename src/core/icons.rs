@@ -127,8 +127,12 @@ fn validate(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .trim_start_matches('\u{feff}')
         .trim_start();
     if text.starts_with("<svg") || text.starts_with("<?xml") {
-        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())
-            .map_err(|error| crate::logging::rejected("SVG 图标无效", error))?;
+        let tree = usvg::Tree::from_data(
+            bytes,
+            &usvg::Options::default(),
+            &usvg::Resolvers::default(),
+        )
+        .map_err(|error| crate::logging::rejected("SVG 图标无效", error))?;
         if tree.size().width() > 4096. || tree.size().height() > 4096. {
             return Err("代理组图标尺寸超过上限".into());
         }
