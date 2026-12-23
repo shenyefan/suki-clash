@@ -193,14 +193,7 @@ pub(crate) fn detail_rows(details: &str, cx: &App) -> Div {
         }))
 }
 /// Validation failures use the shared native notification stack.
-pub(crate) fn show_error(message: String, window: &mut Window, cx: &mut App) {
-    let message = notifications::error_message(message);
-    notifications::push(
-        window,
-        component::notification::Notification::error(message),
-        cx,
-    );
-}
+pub(crate) use notifications::show_error;
 
 pub(crate) fn request_command(action: &str, window: &mut Window, cx: &mut App) {
     if action == "切换虚拟网卡" {

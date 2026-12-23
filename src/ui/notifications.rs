@@ -4,33 +4,65 @@ use gpui_kit::{
     component::notification::{Notification, NotificationList},
     *,
 };
-use std::{
-    sync::{Mutex, OnceLock},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-static LAST_ERROR: OnceLock<Mutex<Option<(String, Instant, u32)>>> = OnceLock::new();
+struct LastError {
+    message: String,
+    at: Instant,
+    count: u64,
+    note: WeakEntity<Notification>,
+}
 
-pub(crate) fn error_message(message: String) -> String {
-    let state = LAST_ERROR.get_or_init(|| Mutex::new(None));
-    let mut last = state.lock().unwrap_or_else(|error| error.into_inner());
-    let now = Instant::now();
-    let count = if let Some((previous, at, count)) = last.as_ref()
-        && previous == &message
-        && now.duration_since(*at) < Duration::from_secs(2)
-    {
-        count.saturating_add(1)
-    } else {
-        1
+pub(crate) fn show_error(message: String, window: &mut Window, cx: &mut App) {
+    let Some(layer) = Root::read(window, cx).plugin::<ToastLayer>() else {
+        return;
     };
-    *last = Some((message.clone(), now, count));
-    if count > 1 {
-        format!("{message}（x{count}）")
-    } else {
-        message
-    }
+    layer.update(cx, |layer, cx| {
+        let now = cx.background_executor().now();
+        let (note, count) = if let Some(last) = &layer.last_error
+            && last.message == message
+            && now.duration_since(last.at) < Duration::from_secs(2)
+            && let Some(note) = last.note.upgrade()
+            && layer.list.read(cx).notifications().contains(&note)
+        {
+            (note, last.count + 1)
+        } else {
+            let Some(note) = deliver_to(
+                &layer.list,
+                window,
+                Notification::error(message.clone()).autohide(false),
+                cx,
+            ) else {
+                return;
+            };
+            (note, 1)
+        };
+        note.update(cx, |note, cx| {
+            // Native autohide is fixed at push time. Replacing the close callback
+            // drops the prior timer without restarting the entrance transition.
+            let expiry = std::cell::Cell::new(Some(cx.spawn_in(window, async move |owner, cx| {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                let _ = owner.update_in(cx, |note, window, cx| note.dismiss(window, cx));
+            })));
+            let mut updated = std::mem::replace(note, Notification::new());
+            if count > 1 {
+                updated = updated.message(format!("{message}（x{count}）"));
+            }
+            *note = updated.on_close(move |_, _| {
+                expiry.take();
+            });
+            cx.notify();
+        });
+        layer.last_error = Some(LastError {
+            message,
+            at: now,
+            count,
+            note: note.downgrade(),
+        });
+    });
 }
 struct ToastLayer {
+    last_error: Option<LastError>,
     list: Entity<NotificationList>,
     _list_subscription: Subscription,
 }
@@ -39,6 +71,7 @@ impl ToastLayer {
         let list = cx.new(|cx| NotificationList::new(window, cx));
         let subscription = cx.observe(&list, |_, _, cx| cx.notify());
         Self {
+            last_error: None,
             list,
             _list_subscription: subscription,
         }
@@ -65,7 +98,7 @@ pub(crate) fn push(
 ) -> Option<Entity<Notification>> {
     deliver(window, note.into().autohide(true), cx)
 }
-/// Only active progress notifications bypass the standard expiry.
+/// Progress stays visible until the operation finishes.
 pub(super) fn progress(
     window: &mut Window,
     note: Notification,
@@ -75,6 +108,14 @@ pub(super) fn progress(
 }
 fn deliver(window: &mut Window, note: Notification, cx: &mut App) -> Option<Entity<Notification>> {
     let list = list(window, cx)?;
+    deliver_to(&list, window, note, cx)
+}
+fn deliver_to(
+    list: &Entity<NotificationList>,
+    window: &mut Window,
+    note: Notification,
+    cx: &mut App,
+) -> Option<Entity<Notification>> {
     let before = list.read(cx).notifications();
     list.update(cx, |list, cx| list.push(note, window, cx));
     list.read(cx)
@@ -122,7 +163,7 @@ pub(crate) fn current(window: &Window, cx: &App) -> Vec<Entity<Notification>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{error_message, init, push};
+    use super::{init, push, show_error};
     use gpui_kit::component::notification::Notification;
     use gpui_kit::component::{Theme, WindowExt, button::Button};
     use gpui_kit::test::TestWindowExt;
@@ -137,11 +178,60 @@ mod tests {
             div()
         }
     }
-    #[test]
-    fn identical_errors_are_counted_for_a_short_window() {
-        assert_eq!(error_message("same error".into()), "same error");
-        assert_eq!(error_message("same error".into()), "same error（x2）");
-        assert_eq!(error_message("different error".into()), "different error");
+    #[gpui_kit::test]
+    fn repeated_errors_update_the_mounted_toast(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+        });
+        let (handle, _) =
+            crate::ui::test_window(cx, WindowOptions::default(), |_, cx| cx.new(|_| Host));
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let first = handle
+            .update(cx, |_, window, cx| {
+                show_error("same".into(), window, cx);
+                super::current(window, cx)
+            })
+            .unwrap();
+        assert_eq!(first.len(), 1);
+        cx.run_until_parked();
+        for _ in 0..3 {
+            cx.background_executor
+                .advance_clock(std::time::Duration::from_millis(1500));
+            cx.run_until_parked();
+            handle
+                .update(cx, |_, window, cx| {
+                    show_error("same".into(), window, cx);
+                    assert_eq!(super::current(window, cx), first);
+                })
+                .unwrap();
+            cx.run_until_parked();
+        }
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_secs(4));
+        cx.run_until_parked();
+        handle
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(super::current(window, cx), first);
+                show_error("different".into(), window, cx);
+                assert_eq!(super::current(window, cx).len(), 2);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        for _ in 0..2 {
+            cx.background_executor
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        handle
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                let remaining = super::current(window, cx);
+                assert_eq!(remaining.len(), 1);
+                assert_ne!(remaining, first);
+            })
+            .unwrap();
     }
     #[gpui_kit::test]
     fn ordinary_and_undo_toasts_expire_but_progress_remains(cx: &mut TestAppContext) {

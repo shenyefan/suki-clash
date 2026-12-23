@@ -294,6 +294,8 @@ mod tests {
         let worker = start(repository.clone(), feed.clone()).unwrap();
         feed.emit(Level::Debug, "storage", "hidden-debug");
         feed.emit(Level::Error, "profiles", "visible-error");
+        feed.emit(Level::Error, "profiles", "visible-error");
+
         let mut values = crate::preferences::defaults(crate::preferences::SettingsKind::General);
         values.insert("AppLogLevel".into(), "trace".into());
         repository
@@ -317,7 +319,12 @@ mod tests {
         let text = saved(&paths);
         assert!(!text.contains("hidden-debug"));
         assert!(text.contains("[storage] visible-debug"));
-        assert!(text.contains("[profiles] visible-error"));
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.ends_with("[profiles] visible-error"))
+                .count(),
+            2
+        );
     }
 
     #[test]

@@ -124,7 +124,11 @@ impl LogsPage {
 impl Render for LogsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let delegate = self.table.read(cx).delegate();
-        let count = delegate.entries.len();
+        let count = delegate
+            .entries
+            .iter()
+            .map(|entry| 1 + entry.repeats.len())
+            .sum();
         let detail = delegate
             .detail_id
             .and_then(|id| delegate.entries.iter().find(|entry| entry.id == id))
@@ -318,7 +322,68 @@ impl Render for LogsPage {
 
 impl LogsPage {
     fn log_details(&self, entry: LogEntry, cx: &mut Context<Self>) -> Div {
-        let value = entry.text();
+        let copy = entry.clone();
+        let title = if entry.repeats.is_empty() {
+            entry.time.clone()
+        } else {
+            format!("{} 条日志", entry.repeats.len() + 1)
+        };
+        let body = if entry.repeats.is_empty() {
+            div()
+                .id("log-detail-scroll")
+                .flex_1()
+                .min_h(space::NONE)
+                .overflow_y_scrollbar()
+                .child(div().w_full().text_size(text::BODY).child(entry.message))
+                .into_any_element()
+        } else {
+            let first = (entry.id, entry.time.clone());
+            let scroll = &self.detail_scroll;
+            div()
+                .relative()
+                .flex_1()
+                .min_h(space::NONE)
+                .w_full()
+                .child(
+                    uniform_list(
+                        ("log-occurrences", entry.id),
+                        entry.repeats.len() + 1,
+                        move |range, _, cx| {
+                            range
+                                .map(|ix| {
+                                    let (id, time) = if ix == 0 {
+                                        &first
+                                    } else {
+                                        &entry.repeats[ix - 1]
+                                    };
+                                    v_flex()
+                                        .id(("log-occurrence", *id))
+                                        .map(|row| {
+                                            #[cfg(test)]
+                                            use gpui_kit::test::TestSupportExt as _;
+                                            #[cfg(test)]
+                                            let row = row.test_support();
+                                            row
+                                        })
+                                        .w_full()
+                                        .pb(space::MD)
+                                        .child(ui::muted(time.clone(), cx))
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .text_size(text::BODY)
+                                                .child(entry.message.clone()),
+                                        )
+                                })
+                                .collect()
+                        },
+                    )
+                    .size_full()
+                    .track_scroll(scroll),
+                )
+                .child(Scrollbar::vertical(scroll).viewport_from_layout())
+                .into_any_element()
+        };
         ui::bottom_details(cx)
             .child(
                 h_flex()
@@ -331,7 +396,7 @@ impl LogsPage {
                             .child(
                                 h_flex()
                                     .gap(space::SM)
-                                    .child(div().font_weight(text::HEADING).child(entry.time))
+                                    .child(div().font_weight(text::HEADING).child(title))
                                     .child(Tag::secondary().small().child(entry.level)),
                             )
                             .child(ui::muted(entry.origin.clone(), cx)),
@@ -339,7 +404,7 @@ impl LogsPage {
                     .child(
                         ui::icon_button("copy-log-detail", IconName::Copy, "复制日志").on_click(
                             move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(value.clone()))
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.text()))
                             },
                         ),
                     )
@@ -352,13 +417,6 @@ impl LogsPage {
                         .on_click(cx.listener(|this, _, w, cx| this.dismiss_details(w, cx))),
                     ),
             )
-            .child(
-                div()
-                    .id("log-detail-scroll")
-                    .flex_1()
-                    .min_h(space::NONE)
-                    .overflow_y_scrollbar()
-                    .child(div().w_full().text_size(text::BODY).child(entry.message)),
-            )
+            .child(body)
     }
 }

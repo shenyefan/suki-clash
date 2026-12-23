@@ -358,8 +358,10 @@ mod tests {
         cursor
             .publish(batch, &mut output, &["token".into()], &feed)
             .unwrap();
-        assert_eq!(feed.since(0).len(), 1);
-        assert!(feed.since(0)[0].message.ends_with("（x2）"));
+        let records = feed.since(0);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].message, records[1].message);
+        assert_eq!(feed.since(records[0].id).len(), 1);
         assert!(
             feed.since(0)
                 .iter()
@@ -385,7 +387,7 @@ mod tests {
                 &feed,
             )
             .unwrap();
-        assert_eq!(feed.since(0).len(), 3); // explicit gap + actual live line
+        assert_eq!(feed.since(0).len(), 4); // explicit gap + actual live line
         cursor.bind(2, 8);
         assert_eq!(cursor.after, 0);
         assert!(
@@ -408,7 +410,7 @@ mod tests {
                 )
                 .is_err()
         );
-        assert_eq!(feed.since(0).len(), 3);
+        assert_eq!(feed.since(0).len(), 4);
     }
     #[test]
     fn websocket_log_levels_and_quoted_payload_are_preserved() {

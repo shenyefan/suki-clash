@@ -28,6 +28,7 @@ pub(crate) struct LogsPage {
     minimum: [Option<Level>; 2],
     descending: bool,
     detail_cache: Option<LogEntry>,
+    detail_scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
     _reception: Task<()>,
     cleared: [u64; 2],
@@ -85,6 +86,13 @@ impl LogsPage {
                     .detail_id
                     .and_then(|id| delegate.entries.iter().find(|record| record.id == id))
                 {
+                    if this
+                        .detail_cache
+                        .as_ref()
+                        .is_none_or(|last| last.id != record.id)
+                    {
+                        this.detail_scroll = UniformListScrollHandle::new();
+                    }
                     this.detail_cache = Some(record.clone());
                 }
                 cx.notify();
@@ -147,6 +155,7 @@ impl LogsPage {
                                     level: record.level.label().into(),
                                     source,
                                     origin: record.origin,
+                                    repeats: Vec::new(),
                                     message: record.message,
                                 })
                             })
@@ -169,6 +178,7 @@ impl LogsPage {
             minimum: [None; 2],
             descending,
             detail_cache: None,
+            detail_scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
             _reception: reception,
             cleared: [0; 2],
@@ -215,17 +225,26 @@ impl LogsPage {
                 cx.notify();
             });
         }
-        let entries: Vec<_> = self
+        let mut entries: Vec<LogEntry> = Vec::new();
+        for entry in self
             .buffer
             .entries
             .iter()
-            .filter(|entry| {
-                entry.source == self.source
-                    && Level::parse(&entry.level) >= minimum
-                    && self.search.matches(&entry.text())
-            })
-            .cloned()
-            .collect();
+            .filter(|entry| entry.source == self.source)
+        {
+            if Level::parse(&entry.level) < minimum || !self.search.matches(&entry.text()) {
+                continue;
+            }
+            if let Some(last) = entries.last_mut()
+                && last.level == entry.level
+                && last.origin == entry.origin
+                && last.message == entry.message
+            {
+                last.repeats.push((entry.id, entry.time.clone()));
+            } else {
+                entries.push(entry.clone());
+            }
+        }
         let matcher = self.search.matcher.clone();
         let descending = self.descending;
         self.table.update(cx, |table, cx| {
@@ -356,10 +375,30 @@ mod tests {
                             level: level.label().into(),
                             source,
                             origin: "test".into(),
+                            repeats: Vec::new(),
                             message: level.label().into(),
                         })
                     });
-                    page.append(entries.collect(), window, cx);
+                    let entries: Vec<_> = entries.collect();
+                    let mut repeated = entries[4].clone();
+                    page.append(entries, window, cx);
+                    let id = page.table.read(cx).delegate().entries[0].id;
+                    repeated.time = "2026-11-13T12:00:01+08:00".into();
+                    page.append(vec![repeated.clone()], window, cx);
+                    assert_eq!(
+                        page.table.read(cx).delegate().entries[0]
+                            .repeat_suffix()
+                            .as_deref(),
+                        Some("（x2）")
+                    );
+                    repeated.time = "2026-11-13T12:00:02+08:00".into();
+                    page.append(vec![repeated], window, cx);
+                    let row = &page.table.read(cx).delegate().entries[0];
+                    assert_eq!(row.id, id);
+                    assert_eq!(page.buffer.entries.len(), 12);
+                    assert_eq!(row.text(), "2026-11-13T12:00:00+08:00  ERROR  [test]  ERROR\n2026-11-13T12:00:01+08:00  ERROR  [test]  ERROR\n2026-11-13T12:00:02+08:00  ERROR  [test]  ERROR");
+                    assert_eq!(row.message, "ERROR");
+                    assert_eq!(row.repeat_suffix().as_deref(), Some("（x3）"));
                     assert_eq!(
                         page.level.read(cx).selected_value().unwrap().as_ref(),
                         "DEBUG"
@@ -524,8 +563,22 @@ mod tests {
         })
         .unwrap();
         cx.run_until_parked();
+        feed.publish(Record::program(
+            Level::Warning,
+            "storage",
+            "program fixture",
+        ));
+        cx.executor().advance_clock(Duration::from_millis(160));
+        cx.run_until_parked();
         cx.update_window(handle, |_, w, cx| {
             w.render_frame(cx);
+            let delegate = page.read(cx).table.read(cx).delegate();
+            assert_eq!(delegate.entries.len(), 1);
+            assert_eq!(delegate.detail_id, Some(2));
+            assert_eq!(delegate.entries[0].repeats.len(), 1);
+            let first = w.find(("log-occurrence", 2u64)).bounds();
+            let second = w.find(("log-occurrence", 3u64)).bounds();
+            assert!(first.size.height > px(0.) && second.top() >= first.bottom());
             let input = w.find(("input", page.read(cx).query.entity_id())).bounds();
             let options = w.find("logs-search-options").bounds();
             assert!(options.left() >= input.left() && options.right() <= input.right());
@@ -558,6 +611,7 @@ mod tests {
                         level: "INFO".into(),
                         source: 1,
                         origin: "test".into(),
+                        repeats: Vec::new(),
                         message: format!("entry {id}"),
                     })
                     .collect();
@@ -583,6 +637,7 @@ mod tests {
                         level: "INFO".into(),
                         source: 1,
                         origin: "test".into(),
+                        repeats: Vec::new(),
                         message: "new entry".into(),
                     }],
                     w,

@@ -1,15 +1,16 @@
 use super::model::LogEntry;
 use crate::{
     ui,
-    ui::theme::{column, opacity, text},
+    ui::theme::{column, opacity, space, text},
 };
 use gpui_kit::{
     assets::IconName,
     component::{
-        ActiveTheme,
+        ActiveTheme, h_flex,
         menu::PopupMenu,
         table::{Column, ColumnSort, TableDelegate, TableState},
     },
+    prelude::FluentBuilder,
     *,
 };
 use regex::Regex;
@@ -187,11 +188,22 @@ impl TableDelegate for LogTable {
             (3, _) => cx.theme().foreground,
             _ => cx.theme().muted_foreground,
         };
-        div()
+        h_flex()
+            .max_w_full()
             .text_size(text::BODY)
             .text_color(color)
-            .truncate()
-            .child(highlighted(value, self.matcher.as_ref(), cx))
+            .child(div().min_w(space::NONE).truncate().child(highlighted(
+                value,
+                self.matcher.as_ref(),
+                cx,
+            )))
+            .when(column == 3, |cell| {
+                cell.children(
+                    entry
+                        .repeat_suffix()
+                        .map(|suffix| div().flex_none().child(suffix)),
+                )
+            })
     }
     fn render_empty(
         &mut self,
@@ -223,6 +235,7 @@ mod tests {
                     level: "INFO".into(),
                     source: 0,
                     origin: "mihomo".into(),
+                    repeats: Vec::new(),
                     message: format!("entry {id}"),
                 })
                 .collect(),
